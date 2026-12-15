@@ -1,3 +1,5 @@
+import { hapticImpact, hapticNotification, requestWakeLock, releaseWakeLock } from './native.js';
+
 export class WorkoutTimer {
   constructor({ onTick, onComplete, getSettings }) {
     this.onTick = onTick;
@@ -31,6 +33,9 @@ export class WorkoutTimer {
     this.running = true;
     this.endTimestamp = Date.now() + this.remainingMs;
 
+    // Держим экран включённым, пока идёт подход.
+    void requestWakeLock();
+
     this.intervalId = setInterval(() => this.handleTick(), 100);
     this.emitTick();
   }
@@ -41,6 +46,7 @@ export class WorkoutTimer {
     this.running = false;
     clearInterval(this.intervalId);
     this.intervalId = null;
+    void releaseWakeLock();
     this.emitTick();
   }
 
@@ -65,6 +71,12 @@ export class WorkoutTimer {
       clearInterval(this.intervalId);
       this.intervalId = null;
     }
+    void releaseWakeLock();
+  }
+
+  isVibrationEnabled() {
+    const settings = this.getSettings ? this.getSettings() : null;
+    return settings ? settings.vibrate !== false : true;
   }
 
   handleTick() {
@@ -75,6 +87,7 @@ export class WorkoutTimer {
     if (remainingSec > 0 && remainingSec <= 3 && this.lastBeepSecond !== remainingSec) {
       this.lastBeepSecond = remainingSec;
       this.playBeep(660, 0.08, 0.12);
+      hapticImpact('LIGHT', { enabled: this.isVibrationEnabled() });
     }
 
     this.emitTick();
@@ -139,9 +152,7 @@ export class WorkoutTimer {
       setTimeout(() => this.playBeep(1318, 0.35, 0.28), 360);
     }
 
-    if (settings.vibrate && typeof navigator.vibrate === 'function') {
-      navigator.vibrate([150, 80, 150, 80, 300]);
-    }
+    hapticNotification('SUCCESS', { enabled: settings.vibrate !== false });
   }
 }
 

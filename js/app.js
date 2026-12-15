@@ -19,8 +19,12 @@ import {
   parseImportJson
 } from './storage.js';
 import { WorkoutTimer, formatSeconds } from './timer.js';
+import { hapticImpact, initStatusBar, setupBackButton, exitApp } from './native.js';
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 52; // r = 52 в SVG
+
+// Действия, на которые даём лёгкий тактильный отклик
+const HAPTIC_ACTIONS = new Set(['toggle-done', 'sets-inc', 'sets-dec', 'amount-inc', 'amount-dec']);
 
 let state = loadState();
 let selectedDate = getTodayKey();
@@ -428,6 +432,30 @@ function switchTab(tabName) {
   els.dateBar.classList.toggle('hidden', tabName === 'history' || tabName === 'settings');
 }
 
+function isModalOpen(element) {
+  return Boolean(element) && !element.classList.contains('hidden');
+}
+
+// Приоритеты системной кнопки «Назад» на Android.
+function handleAndroidBack() {
+  if (isModalOpen(els.timerModal)) {
+    closeTimerModal();
+    return;
+  }
+
+  if (isModalOpen(els.exerciseModal)) {
+    closeExerciseModal();
+    return;
+  }
+
+  if (activeTab !== 'today') {
+    switchTab('today');
+    return;
+  }
+
+  exitApp();
+}
+
 function bindEvents() {
   // Навигация по вкладкам
   document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -472,6 +500,10 @@ function bindEvents() {
     if (action === 'timer') {
       openTimerModal(exId);
       return;
+    }
+
+    if (HAPTIC_ACTIONS.has(action)) {
+      hapticImpact('LIGHT', { enabled: state.settings.vibrate });
     }
 
     const day = ensureDayData(state, selectedDate);
@@ -654,3 +686,7 @@ function bindEvents() {
 registerServiceWorker();
 bindEvents();
 renderAll();
+
+// Нативный слой: в браузере безопасно ничего не делает
+initStatusBar();
+setupBackButton(handleAndroidBack);
