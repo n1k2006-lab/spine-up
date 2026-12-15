@@ -1,0 +1,11 @@
+﻿git : To https://github.com/n1k2006-lab/spine-up.git
+строка:1 знак:132
++ ...  "$env:TEMP\spineup-commit.txt" -q; git push origin main 2>&1 | Out-F ...
++                                         ~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (To https://gith...ab/spine-up.git:String) 
+    [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   de5cf82..7174fc2  main -> main
+7174fc2 ci: fix Android APK workflow (action majors + Android SDK setup)
+de5cf82 SpineUp: PWA + Android APK via Capacitor, app icons, height-form UX fix
