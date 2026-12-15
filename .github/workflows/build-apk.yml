@@ -1,0 +1,80 @@
+name: Build Android APK
+
+# Собирает debug APK через Capacitor и отдаёт его артефактом SpineUp-debug-apk.
+# PWA на GitHub Pages при этом не трогается: workflow только читает веб-файлы.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Capacitor 9 CLI падает на Node < 24 ("The Capacitor CLI requires NodeJS >=24.0.0")
+  NODE_VERSION: '24'
+  # @capacitor/android 9 компилируется с sourceCompatibility JavaVersion.VERSION_21
+  JAVA_VERSION: '21'
+
+jobs:
+  build-apk:
+    name: Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }} (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Pre-install Android platform used by Capacitor 9 (best effort)
+        continue-on-error: true
+        run: sdkmanager --install "platforms;android-37" "platform-tools"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web assets into dist/
+        run: npm run build:web
+
+      - name: Add Android platform
+        run: npx cap add android
+
+      - name: Sync web assets and plugins into Android project
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Verify APK is present
+        run: ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpineUp-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

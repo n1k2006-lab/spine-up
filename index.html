@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="description" content="Ежедневный трекер упражнений для декомпрессии позвоночника, осанки и контроля роста" />
+  <title>SpineUp — Осанка и Рост</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="assets/icons/icon-192.png" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Верхняя панель -->
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">⬆️</span>
+          <div>
+            <h1>SpineUp</h1>
+            <p class="subtitle">Декомпрессия и осанка</p>
+          </div>
+        </div>
+        <div class="streak-pill" id="streak-badge" title="Дней подряд">🔥 0 дн.</div>
+      </div>
+
+      <!-- Переключатель дат -->
+      <div class="date-bar" id="date-bar">
+        <button class="icon-btn" id="prev-day-btn" type="button" aria-label="Предыдущий день">‹</button>
+        <div class="date-center">
+          <span id="current-date-label">Сегодня</span>
+          <button class="text-btn hidden" id="today-btn" type="button">Вернуться к сегодня</button>
+        </div>
+        <button class="icon-btn" id="next-day-btn" type="button" aria-label="Следующий день">›</button>
+      </div>
+    </header>
+
+    <!-- Основной контент -->
+    <main class="main-content">
+      <!-- Вкладка 1: Чек-лист дня -->
+      <section class="tab-view active" id="tab-today">
+        <div class="card summary-card">
+          <div class="summary-header">
+            <span class="summary-title">Прогресс дня</span>
+            <span class="summary-percent" id="daily-progress-text">0 / 6 • 0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="daily-progress-fill" style="width: 0%"></div>
+          </div>
+          <div class="summary-meta" id="daily-volume-text">Подходов: 0 • Время: 0 сек • Повторений: 0</div>
+        </div>
+
+        <div class="section-header">
+          <h2>Упражнения комплекса</h2>
+          <span class="badge-muted">Нажми «Инфо» для техники</span>
+        </div>
+        <div class="exercises-list" id="exercises-list"></div>
+
+        <div class="section-header">
+          <h2>Бытовые привычки</h2>
+          <span class="badge-muted">+1–2 см за день</span>
+        </div>
+        <div class="card habits-list" id="habits-list"></div>
+      </section>
+
+      <!-- Вкладка 2: История -->
+      <section class="tab-view" id="tab-history">
+        <div class="stats-grid" id="history-stats"></div>
+
+        <div class="section-header">
+          <h2>Активность за 30 дней</h2>
+          <span class="badge-muted">Нажми на день для открытия</span>
+        </div>
+        <div class="card">
+          <div class="history-grid" id="history-grid"></div>
+        </div>
+      </section>
+
+      <!-- Вкладка 3: Трекер роста -->
+      <section class="tab-view" id="tab-height">
+        <div class="card">
+          <h2 class="card-title">Замер роста (утро / вечер)</h2>
+          <p class="muted-text">
+            Сравнивай утренний рост сразу после сна и вечерний после комплекса — так видно реальную декомпрессию дисков.
+          </p>
+          <form id="height-form" class="height-form">
+            <div class="input-row">
+              <label class="field">
+                <span>Утро (см)</span>
+                <input type="number" id="height-morning" step="0.1" min="100" max="240" placeholder="175.8" />
+              </label>
+              <label class="field">
+                <span>Вечер (см)</span>
+                <input type="number" id="height-evening" step="0.1" min="100" max="240" placeholder="174.5" />
+              </label>
+            </div>
+            <label class="field">
+              <span>Заметка (необязательно)</span>
+              <input type="text" id="height-note" maxlength="80" placeholder="После виса и растяжки..." />
+            </label>
+            <button type="submit" class="btn btn-primary full-width">Сохранить замер за выбранную дату</button>
+          </form>
+        </div>
+
+        <div class="card" id="height-diff-summary"></div>
+
+        <div class="section-header">
+          <h2>Журнал замеров</h2>
+        </div>
+        <div class="height-log-list" id="height-log-list"></div>
+      </section>
+
+      <!-- Вкладка 4: Настройки и бэкап -->
+      <section class="tab-view" id="tab-settings">
+        <div class="card settings-group">
+          <h2 class="card-title">Таймер и уведомления</h2>
+          <label class="toggle-row">
+            <span>Звуковой сигнал таймера</span>
+            <input type="checkbox" id="toggle-sound" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Вибрация при завершении</span>
+            <input type="checkbox" id="toggle-vibrate" checked />
+          </label>
+        </div>
+
+        <div class="card settings-group">
+          <h2 class="card-title">Резервное копирование</h2>
+          <p class="muted-text">Все данные хранятся локально в браузере (localStorage). Можно перенести на другое устройство через JSON.</p>
+          <div class="btn-stack">
+            <button class="btn btn-secondary" id="export-btn" type="button">Скачать бэкап (JSON)</button>
+            <label class="btn btn-secondary file-btn">
+              Восстановить из JSON
+              <input type="file" id="import-input" accept="application/json" hidden />
+            </label>
+          </div>
+        </div>
+
+        <div class="card settings-group danger-zone">
+          <h2 class="card-title">Управление данными</h2>
+          <div class="btn-stack">
+            <button class="btn btn-outline" id="reset-day-btn" type="button">Сбросить текущий день</button>
+            <button class="btn btn-danger" id="clear-all-btn" type="button">Очистить всю историю</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Нижняя навигация -->
+    <nav class="bottom-nav" aria-label="Основная навигация">
+      <button class="nav-btn active" data-tab="today" type="button">
+        <span class="nav-ico">✅</span>
+        <span>Сегодня</span>
+      </button>
+      <button class="nav-btn" data-tab="history" type="button">
+        <span class="nav-ico">📅</span>
+        <span>История</span>
+      </button>
+      <button class="nav-btn" data-tab="height" type="button">
+        <span class="nav-ico">📏</span>
+        <span>Рост</span>
+      </button>
+      <button class="nav-btn" data-tab="settings" type="button">
+        <span class="nav-ico">⚙️</span>
+        <span>Данные</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Модалка: Техника и картинка упражнения -->
+  <div class="modal-backdrop hidden" id="exercise-modal" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <span class="category-chip" id="modal-badge">Категория</span>
+          <h3 id="modal-title">Упражнение</h3>
+        </div>
+        <button class="icon-btn" id="modal-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="modal-img-wrap">
+        <img id="modal-img" src="" alt="" />
+        <div class="img-fallback hidden" id="modal-img-fallback">
+          Добавь картинку в <code>assets/img/</code>
+        </div>
+      </div>
+      <p class="modal-target" id="modal-target"></p>
+      <ol class="modal-steps" id="modal-steps"></ol>
+      <div class="modal-tip" id="modal-tip"></div>
+    </div>
+  </div>
+
+  <!-- Модалка: Встроенный таймер подхода -->
+  <div class="modal-backdrop hidden" id="timer-modal" role="dialog" aria-modal="true">
+    <div class="modal-sheet timer-sheet">
+      <div class="modal-header">
+        <div>
+          <span class="category-chip">Таймер подхода</span>
+          <h3 id="timer-exercise-name">Упражнение</h3>
+        </div>
+        <button class="icon-btn" id="timer-close" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
+      <div class="timer-circle">
+        <svg viewBox="0 0 120 120" class="timer-svg">
+          <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+          <circle class="ring-progress" id="timer-progress-ring" cx="60" cy="60" r="52"></circle>
+        </svg>
+        <div class="timer-value" id="timer-display">00:45</div>
+      </div>
+
+      <div class="preset-row" id="timer-preset-btns">
+        <button class="chip-btn" data-sec="20" type="button">20с</button>
+        <button class="chip-btn" data-sec="30" type="button">30с</button>
+        <button class="chip-btn" data-sec="45" type="button">45с</button>
+        <button class="chip-btn" data-sec="60" type="button">60с</button>
+      </div>
+
+      <div class="timer-actions">
+        <button class="btn btn-primary" id="timer-start-btn" type="button">Старт</button>
+        <button class="btn btn-secondary" id="timer-reset-btn" type="button">Сброс</button>
+      </div>
+      <button class="btn btn-success full-width" id="timer-log-btn" type="button">
+        + Засчитать подход в чек-лист
+      </button>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Сборка веб-ассетов для Capacitor (генерируется npm run build:web)
+dist/
+
+# Нативная платформа генерируется командой npx cap add android
+android/
+
+# Логи и мусор ОС
+*.log
+.DS_Store
+Thumbs.db
+.idea/
