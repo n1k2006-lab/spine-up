@@ -45,13 +45,30 @@ export function formatShortDate(dateKey) {
   return dt.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
 }
 
+const PROFILE_VALUES = ['all', 'morning', 'evening'];
+const PREP_SECONDS_VALUES = [3, 5, 10];
+const REST_SECONDS_VALUES = [15, 25, 30, 45];
+
+// Приводит settings к актуальной схеме. Старые бэкапы (без новых полей)
+// получают значения по умолчанию, некорректные значения — тоже.
+export function normalizeSettings(raw) {
+  const prep = Number(raw?.prepSeconds);
+  const rest = Number(raw?.restSeconds);
+
+  return {
+    sound: raw?.sound ?? true,
+    vibrate: raw?.vibrate ?? true,
+    profile: PROFILE_VALUES.includes(raw?.profile) ? raw.profile : 'all',
+    includeExtraBlock: typeof raw?.includeExtraBlock === 'boolean' ? raw.includeExtraBlock : true,
+    prepSeconds: PREP_SECONDS_VALUES.includes(prep) ? prep : 5,
+    restSeconds: REST_SECONDS_VALUES.includes(rest) ? rest : 25
+  };
+}
+
 function createDefaultState() {
   return {
     version: 1,
-    settings: {
-      sound: true,
-      vibrate: true
-    },
+    settings: normalizeSettings(null),
     days: {},
     heights: {}
   };
@@ -64,10 +81,7 @@ export function loadState() {
     const parsed = JSON.parse(raw);
     return {
       version: 1,
-      settings: {
-        sound: parsed?.settings?.sound ?? true,
-        vibrate: parsed?.settings?.vibrate ?? true
-      },
+      settings: normalizeSettings(parsed?.settings),
       days: parsed?.days && typeof parsed.days === 'object' ? parsed.days : {},
       heights: parsed?.heights && typeof parsed.heights === 'object' ? parsed.heights : {}
     };
@@ -123,14 +137,15 @@ export function getDayExercise(state, dateKey, exId) {
   };
 }
 
-export function getDayCompletion(state, dateKey) {
-  const totalCount = EXERCISES.length;
+export function getDayCompletion(state, dateKey, exerciseList = null) {
+  const list = Array.isArray(exerciseList) && exerciseList.length > 0 ? exerciseList : EXERCISES;
+  const totalCount = list.length;
   let completedCount = 0;
   let totalSets = 0;
   let totalSeconds = 0;
   let totalReps = 0;
 
-  for (const ex of EXERCISES) {
+  for (const ex of list) {
     const entry = getDayExercise(state, dateKey, ex.id);
     if (entry.done) completedCount += 1;
     const sets = Number(entry.sets) || 0;
@@ -144,7 +159,10 @@ export function getDayCompletion(state, dateKey) {
   }
 
   const percent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-  const hasActivity = completedCount > 0 || totalSets > 0;
+
+  // Активность считаем по ВСЕМ упражнениям, у которых есть прогресс:
+  // иначе переключение профиля «Утро/Вечер» ломало бы стрики и историю.
+  const hasActivity = hasAnyProgress(state, dateKey) || completedCount > 0 || totalSets > 0;
 
   return {
     completedCount,
@@ -154,8 +172,15 @@ export function getDayCompletion(state, dateKey) {
     totalSeconds,
     totalReps,
     hasActivity,
-    isFull: completedCount === totalCount
+    isFull: totalCount > 0 && completedCount === totalCount
   };
+}
+
+function hasAnyProgress(state, dateKey) {
+  return EXERCISES.some((ex) => {
+    const entry = getDayExercise(state, dateKey, ex.id);
+    return Boolean(entry.done) || (Number(entry.sets) || 0) > 0;
+  });
 }
 
 export function calculateStreak(state) {
@@ -247,10 +272,7 @@ export function parseImportJson(rawText) {
   }
   return {
     version: 1,
-    settings: {
-      sound: parsed?.settings?.sound ?? true,
-      vibrate: parsed?.settings?.vibrate ?? true
-    },
+    settings: normalizeSettings(parsed?.settings),
     days: parsed.days || {},
     heights: parsed.heights || {}
   };

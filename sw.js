@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spineup-v3';
+const CACHE_NAME = 'spineup-v4';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const STATIC_ASSETS = [
   './js/storage.js',
   './js/timer.js',
   './js/native.js',
+  './js/workout.js',
   './js/app.js',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
@@ -16,7 +17,9 @@ const STATIC_ASSETS = [
   './assets/img/childs-pose.jpg',
   './assets/img/superman.jpg',
   './assets/img/wall-angels.jpg',
-  './assets/img/plank.jpg'
+  './assets/img/plank.jpg',
+  './assets/img/chin-tucks.svg',
+  './assets/img/jaw-relax.svg'
 ];
 
 self.addEventListener('install', (event) => {

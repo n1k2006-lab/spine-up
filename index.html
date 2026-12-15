@@ -50,6 +50,16 @@
             <div class="progress-fill" id="daily-progress-fill" style="width: 0%"></div>
           </div>
           <div class="summary-meta" id="daily-volume-text">Подходов: 0 • Время: 0 сек • Повторений: 0</div>
+
+          <button class="btn btn-primary full-width workout-start-btn" id="start-workout-btn" type="button">
+            ▶ Начать комплекс
+          </button>
+
+          <div class="profile-switch" id="profile-switch" role="group" aria-label="Профиль тренировки">
+            <button class="seg-btn" type="button" data-profile="all">Весь</button>
+            <button class="seg-btn" type="button" data-profile="morning">Утро</button>
+            <button class="seg-btn" type="button" data-profile="evening">Вечер</button>
+          </div>
         </div>
 
         <div class="section-header">
@@ -123,6 +133,31 @@
           <label class="toggle-row">
             <span>Вибрация при завершении</span>
             <input type="checkbox" id="toggle-vibrate" checked />
+          </label>
+        </div>
+
+        <div class="card settings-group">
+          <h2 class="card-title">Комплекс и авто-тренировка</h2>
+          <label class="toggle-row">
+            <span>Блок: шея и расслабление челюсти (ВНЧС)</span>
+            <input type="checkbox" id="toggle-extra-block" checked />
+          </label>
+          <label class="field">
+            <span>Подготовка перед подходом</span>
+            <select class="select-input" id="select-prep-seconds">
+              <option value="3">3 сек</option>
+              <option value="5" selected>5 сек</option>
+              <option value="10">10 сек</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Отдых между подходами</span>
+            <select class="select-input" id="select-rest-seconds">
+              <option value="15">15 сек</option>
+              <option value="25" selected>25 сек</option>
+              <option value="30">30 сек</option>
+              <option value="45">45 сек</option>
+            </select>
           </label>
         </div>
 
@@ -228,6 +263,21 @@
   </div>
 
   <div class="toast hidden" id="toast"></div>
+
+  <!-- Модалка: пошаговая авто-тренировка -->
+  <div class="modal-backdrop hidden" id="workout-modal" role="dialog" aria-modal="true">
+    <div class="modal-sheet workout-sheet">
+      <div class="modal-header">
+        <div>
+          <span class="category-chip" id="workout-phase-chip">Подготовка</span>
+          <h3 id="workout-title">Комплекс</h3>
+        </div>
+        <button class="icon-btn" id="workout-close" type="button" aria-label="Закрыть тренировку">✕</button>
+      </div>
+      <div class="workout-position" id="workout-position"></div>
+      <div id="workout-body"></div>
+    </div>
+  </div>
 
   <script type="module" src="js/app.js"></script>
 </body>

@@ -1,4 +1,4 @@
-import { EXERCISES, DAILY_HABITS } from './exercises.js';
+import { EXERCISES, DAILY_HABITS, getActiveExercises } from './exercises.js';
 import {
   getTodayKey,
   shiftDateKey,
@@ -19,6 +19,7 @@ import {
   parseImportJson
 } from './storage.js';
 import { WorkoutTimer, formatSeconds } from './timer.js';
+import { buildWorkoutItems, WorkoutSession, WORKOUT_PHASES } from './workout.js';
 import { hapticImpact, initStatusBar, setupBackButton, exitApp } from './native.js';
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 52; // r = 52 в SVG
@@ -32,6 +33,8 @@ let activeTab = 'today';
 let activeTimerExerciseId = null;
 let lastHeightFormDate = null;
 let toastTimer = null;
+let workout = null;
+let lastWorkoutPhase = null;
 
 // DOM-элементы
 const els = {
@@ -48,6 +51,16 @@ const els = {
   exercisesList: document.getElementById('exercises-list'),
   habitsList: document.getElementById('habits-list'),
 
+  startWorkoutBtn: document.getElementById('start-workout-btn'),
+  profileSwitch: document.getElementById('profile-switch'),
+
+  workoutModal: document.getElementById('workout-modal'),
+  workoutPhaseChip: document.getElementById('workout-phase-chip'),
+  workoutTitle: document.getElementById('workout-title'),
+  workoutPosition: document.getElementById('workout-position'),
+  workoutBody: document.getElementById('workout-body'),
+  workoutClose: document.getElementById('workout-close'),
+
   historyStats: document.getElementById('history-stats'),
   historyGrid: document.getElementById('history-grid'),
 
@@ -60,6 +73,9 @@ const els = {
 
   toggleSound: document.getElementById('toggle-sound'),
   toggleVibrate: document.getElementById('toggle-vibrate'),
+  toggleExtraBlock: document.getElementById('toggle-extra-block'),
+  selectPrepSeconds: document.getElementById('select-prep-seconds'),
+  selectRestSeconds: document.getElementById('select-rest-seconds'),
   exportBtn: document.getElementById('export-btn'),
   importInput: document.getElementById('import-input'),
   resetDayBtn: document.getElementById('reset-day-btn'),
@@ -140,12 +156,33 @@ function registerServiceWorker() {
 // Рендер интерфейса
 // ========================
 
+function activeExerciseList() {
+  return getActiveExercises({
+    profile: state.settings.profile,
+    includeExtraBlock: state.settings.includeExtraBlock
+  });
+}
+
+function chipClassFor(categoryType) {
+  if (categoryType === 'strength') return 'category-chip strength';
+  if (categoryType === 'relax') return 'category-chip relax';
+  return 'category-chip';
+}
+
 function renderAll() {
   renderHeader();
   renderTodayTab();
   renderHistoryTab();
   renderHeightTab();
   renderSettingsTab();
+  renderProfileSwitch();
+}
+
+function renderProfileSwitch() {
+  if (!els.profileSwitch) return;
+  els.profileSwitch.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.profile === state.settings.profile);
+  });
 }
 
 function renderHeader() {
@@ -161,16 +198,17 @@ function renderHeader() {
 }
 
 function renderTodayTab() {
-  const stats = getDayCompletion(state, selectedDate);
+  const list = activeExerciseList();
+  const stats = getDayCompletion(state, selectedDate, list);
   els.dailyProgressText.textContent = `${stats.completedCount} / ${stats.totalCount} • ${stats.percent}%`;
   els.dailyProgressFill.style.width = `${stats.percent}%`;
   els.dailyVolumeText.textContent =
     `Подходов: ${stats.totalSets} • Время: ${stats.totalSeconds} сек • Повторений: ${stats.totalReps}`;
 
   // Карточки упражнений
-  els.exercisesList.innerHTML = EXERCISES.map((ex) => {
+  els.exercisesList.innerHTML = list.map((ex) => {
     const entry = getDayExercise(state, selectedDate, ex.id);
-    const chipClass = ex.categoryType === 'strength' ? 'category-chip strength' : 'category-chip';
+    const chipClass = chipClassFor(ex.categoryType);
 
     return `
       <article class="exercise-card ${entry.done ? 'completed' : ''}" data-ex-id="${ex.id}">
@@ -356,6 +394,9 @@ function renderHeightTab(forceFormFill = false) {
 function renderSettingsTab() {
   els.toggleSound.checked = Boolean(state.settings.sound);
   els.toggleVibrate.checked = Boolean(state.settings.vibrate);
+  els.toggleExtraBlock.checked = Boolean(state.settings.includeExtraBlock);
+  els.selectPrepSeconds.value = String(state.settings.prepSeconds);
+  els.selectRestSeconds.value = String(state.settings.restSeconds);
 }
 
 // ========================
@@ -367,8 +408,7 @@ function openExerciseModal(exId) {
   if (!ex) return;
 
   els.modalBadge.textContent = ex.category;
-  els.modalBadge.className =
-    ex.categoryType === 'strength' ? 'category-chip strength' : 'category-chip';
+  els.modalBadge.className = chipClassFor(ex.categoryType);
   els.modalTitle.textContent = ex.title;
   els.modalTarget.textContent = `Рекомендация: ${ex.targetText}`;
   els.modalSteps.innerHTML = ex.steps.map((s) => `<li>${escapeHtml(s)}</li>`).join('');
@@ -418,6 +458,213 @@ function highlightTimerPreset(sec) {
 }
 
 // ========================
+// Режим авто-тренировки
+// ========================
+
+const WORKOUT_PHASE_LABELS = {
+  PREP: 'Подготовка',
+  WORK: 'Подход',
+  REST: 'Отдых',
+  DONE: 'Готово'
+};
+
+function startWorkout() {
+  const list = activeExerciseList();
+  let items = buildWorkoutItems(state, selectedDate, list);
+
+  if (items.length === 0) {
+    const restart = confirm('Комплекс на эту дату уже выполнен. Пройти заново?');
+    if (!restart) return;
+
+    const day = ensureDayData(state, selectedDate);
+    for (const ex of list) {
+      const entry = day.exercises[ex.id];
+      if (!entry) continue;
+      entry.sets = 0;
+      entry.done = false;
+    }
+    saveState(state);
+
+    items = buildWorkoutItems(state, selectedDate, list);
+    if (items.length === 0) return;
+  }
+
+  workout = new WorkoutSession({
+    state,
+    dateKey: selectedDate,
+    items,
+    prepSeconds: state.settings.prepSeconds,
+    restSeconds: state.settings.restSeconds,
+    getSettings: () => state.settings,
+    onPhaseChange: () => renderWorkout(true),
+    onTick: () => renderWorkout(),
+    onFinish: () => {
+      renderAll();
+      renderWorkout(true);
+    }
+  });
+
+  lastWorkoutPhase = null;
+  els.workoutModal.classList.remove('hidden');
+  renderWorkout(true);
+  workout.start();
+}
+
+function closeWorkout() {
+  if (workout) workout.cancel();
+  workout = null;
+  lastWorkoutPhase = null;
+  els.workoutModal.classList.add('hidden');
+  renderAll();
+}
+
+function workoutControlsHtml(view) {
+  return `
+    <div class="workout-actions">
+      <button class="btn btn-outline" type="button" data-workout-action="skip">Пропустить подход</button>
+      <button class="btn btn-secondary" type="button" data-workout-action="pause">
+        ${view.running ? 'Пауза' : 'Продолжить'}
+      </button>
+    </div>
+  `;
+}
+
+function workoutDoneHtml(view) {
+  return `
+    <div class="workout-body-stack workout-done">
+      <div class="workout-done-emoji">✅</div>
+      <div class="workout-heading">Комплекс выполнен!</div>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-num">${view.stats.sets}</div>
+          <div class="stat-lbl">Подходов</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">${Math.round(view.stats.seconds)}</div>
+          <div class="stat-lbl">Секунд</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-num">${view.stats.reps}</div>
+          <div class="stat-lbl">Повторений</div>
+        </div>
+      </div>
+      <button class="btn btn-primary full-width" type="button" data-workout-action="finish">Завершить</button>
+    </div>
+  `;
+}
+
+function workoutBodyHtml(view) {
+  const item = view.item;
+  const next = view.nextItem;
+
+  if (view.phase === WORKOUT_PHASES.DONE) return workoutDoneHtml(view);
+  if (!item) return '<div class="workout-hint">Комплекс завершён</div>';
+
+  if (view.phase === WORKOUT_PHASES.PREP) {
+    return `
+      <div class="workout-body-stack">
+        <div class="workout-figure">
+          <img src="${item.image}" alt="${escapeHtml(item.title)}" onerror="this.style.opacity='0.25'" />
+        </div>
+        <div class="workout-heading">${escapeHtml(item.title)}</div>
+        <div class="workout-sub">Подход ${item.setNumber} из ${item.totalSets} • ${item.amount} ${escapeHtml(item.unit)}</div>
+        <div class="workout-countdown" data-workout-count>${formatSeconds(view.remainingSeconds)}</div>
+        <div class="workout-hint">${view.running ? 'Приготовься…' : 'Пауза'}</div>
+        ${workoutControlsHtml(view)}
+      </div>
+    `;
+  }
+
+  if (view.phase === WORKOUT_PHASES.WORK) {
+    if (item.metricType === 'time') {
+      const offset = RING_CIRCUMFERENCE * (1 - view.progressRatio);
+      return `
+        <div class="workout-body-stack">
+          <div class="workout-heading">${escapeHtml(item.title)}</div>
+          <div class="workout-sub">Подход ${item.setNumber} из ${item.totalSets}</div>
+          <div class="timer-circle workout-circle">
+            <svg viewBox="0 0 120 120" class="timer-svg">
+              <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+              <circle class="ring-progress" data-workout-ring cx="60" cy="60" r="52"
+                style="stroke-dasharray:${RING_CIRCUMFERENCE};stroke-dashoffset:${offset}"></circle>
+            </svg>
+            <div class="timer-value" data-workout-count>${formatSeconds(view.remainingSeconds)}</div>
+          </div>
+          ${workoutControlsHtml(view)}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="workout-body-stack">
+        <div class="workout-heading">${escapeHtml(item.title)}</div>
+        <div class="workout-sub">Подход ${item.setNumber} из ${item.totalSets}</div>
+        <div class="workout-reps">${item.amount} <span>${escapeHtml(item.unit)}</span></div>
+        <div class="workout-elapsed">Прошло: <span data-workout-elapsed>${formatSeconds(view.elapsedSeconds)}</span></div>
+        <button class="btn btn-success full-width" type="button" data-workout-action="reps-done">
+          Готово — к отдыху
+        </button>
+        ${workoutControlsHtml(view)}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="workout-body-stack">
+      <div class="workout-hint">Отдых</div>
+      <div class="workout-countdown" data-workout-count>${formatSeconds(view.remainingSeconds)}</div>
+      ${
+        next
+          ? `<div class="workout-next">
+               <img src="${next.image}" alt="${escapeHtml(next.title)}" onerror="this.style.opacity='0.25'" />
+               <div>
+                 <div class="workout-next-title">Далее: ${escapeHtml(next.title)}</div>
+                 <div class="workout-next-sub">Подход ${next.setNumber} из ${next.totalSets} • ${next.amount} ${escapeHtml(next.unit)}</div>
+               </div>
+             </div>`
+          : ''
+      }
+      <div class="workout-actions">
+        <button class="btn btn-secondary" type="button" data-workout-action="rest-extend">+15с</button>
+        <button class="btn btn-primary" type="button" data-workout-action="rest-skip">Пропустить отдых</button>
+      </div>
+      ${workoutControlsHtml(view)}
+    </div>
+  `;
+}
+
+function renderWorkout(force = false) {
+  if (!workout) return;
+
+  const view = workout.getView();
+
+  els.workoutPhaseChip.textContent = WORKOUT_PHASE_LABELS[view.phase] ?? 'Тренировка';
+  els.workoutTitle.textContent =
+    view.phase === WORKOUT_PHASES.DONE ? 'Итоги комплекса' : view.item?.title ?? 'Комплекс';
+  els.workoutPosition.textContent =
+    view.phase === WORKOUT_PHASES.DONE
+      ? `Выполнено подходов: ${view.stats.sets}`
+      : `Шаг ${view.position.current} из ${view.position.total}`;
+
+  if (force || lastWorkoutPhase !== view.phase) {
+    els.workoutBody.innerHTML = workoutBodyHtml(view);
+    lastWorkoutPhase = view.phase;
+  }
+
+  els.workoutBody.querySelectorAll('[data-workout-count]').forEach((node) => {
+    node.textContent = formatSeconds(view.remainingSeconds);
+  });
+
+  const elapsedNode = els.workoutBody.querySelector('[data-workout-elapsed]');
+  if (elapsedNode) elapsedNode.textContent = formatSeconds(view.elapsedSeconds);
+
+  const ring = els.workoutBody.querySelector('[data-workout-ring]');
+  if (ring) {
+    ring.style.strokeDashoffset = String(RING_CIRCUMFERENCE * (1 - view.progressRatio));
+  }
+}
+
+// ========================
 // Навигация и события
 // ========================
 
@@ -438,6 +685,25 @@ function isModalOpen(element) {
 
 // Приоритеты системной кнопки «Назад» на Android.
 function handleAndroidBack() {
+  if (isModalOpen(els.workoutModal)) {
+    if (workout && workout.isActive) {
+      workout.pause();
+      renderWorkout(true);
+
+      const shouldClose = confirm('Выполненные подходы уже сохранены. Закрыть тренировку?');
+      if (shouldClose) {
+        closeWorkout();
+      } else {
+        workout.resume();
+        renderWorkout(true);
+      }
+      return;
+    }
+
+    closeWorkout();
+    return;
+  }
+
   if (isModalOpen(els.timerModal)) {
     closeTimerModal();
     return;
@@ -573,6 +839,57 @@ function bindEvents() {
     deleteHeightEntry(state, btn.dataset.deleteHeight);
     renderHeightTab(true);
     showToast('Замер удалён');
+  });
+
+  // Профиль тренировки: Весь / Утро / Вечер
+  els.profileSwitch.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-profile]');
+    if (!btn) return;
+    state.settings.profile = btn.dataset.profile;
+    saveState(state);
+    renderAll();
+  });
+
+  // Авто-тренировка
+  els.startWorkoutBtn.addEventListener('click', startWorkout);
+  els.workoutClose.addEventListener('click', closeWorkout);
+
+  els.workoutModal.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-workout-action]');
+    if (!btn || !workout) return;
+
+    const action = btn.dataset.workoutAction;
+
+    if (action === 'pause') {
+      workout.toggle();
+      renderWorkout(true);
+    } else if (action === 'skip' || action === 'rest-skip') {
+      workout.skip();
+    } else if (action === 'rest-extend') {
+      workout.extendRest(15);
+    } else if (action === 'reps-done') {
+      workout.completeWork();
+    } else if (action === 'finish') {
+      closeWorkout();
+      showToast('Комплекс завершён');
+    }
+  });
+
+  // Настройки авто-тренировки
+  els.toggleExtraBlock.addEventListener('change', () => {
+    state.settings.includeExtraBlock = els.toggleExtraBlock.checked;
+    saveState(state);
+    renderAll();
+  });
+
+  els.selectPrepSeconds.addEventListener('change', () => {
+    state.settings.prepSeconds = Number(els.selectPrepSeconds.value);
+    saveState(state);
+  });
+
+  els.selectRestSeconds.addEventListener('change', () => {
+    state.settings.restSeconds = Number(els.selectRestSeconds.value);
+    saveState(state);
   });
 
   // Настройки
