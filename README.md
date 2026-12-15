@@ -13,6 +13,7 @@
 - История активности за 30 дней и счётчик серии дней подряд (streak).
 - Журнал замеров роста (утро / вечер) с расчётом дневной просадки и **графиком динамики на `<canvas>`** (периоды 14 / 30 дней / всё время).
 - Полная офлайн-работа (Service Worker + PWA Manifest) и бэкап/восстановление данных в JSON.
+- **Локальные напоминания (Android, APK)**: утренний замер роста, вечерняя декомпрессия и дневные чек-ины осанки/челюсти. Полностью офлайн через `@capacitor/local-notifications`, без серверов и push-инфраструктуры.
 
 ## Структура проекта
 
@@ -49,11 +50,12 @@ spine-up/
 │   ├── timer.js               # таймер подхода (звук + вибрация + wake lock)
 │   ├── workout.js             # авто-тренировка: очередь подходов и фазы PREP/WORK/REST/DONE
 │   ├── native.js              # обёртки над плагинами Capacitor (status bar, haptics, back, wake lock)
+│   ├── notifications.js       # локальные напоминания Android (канал, расписание, тап по уведомлению)
 │   └── app.js                 # вся логика интерфейса
 ├── scripts/
 │   ├── build-dist.mjs         # копирует веб-файлы в dist/ для Capacitor
 │   ├── test-core.mjs          # рантайм-тесты ядра в Node (npm test)
-│   ├── generate-android-icons.mjs # launcher-иконки mipmap-* (без зависимостей)
+│   ├── generate-android-icons.mjs # launcher-иконки mipmap-* + иконка уведомлений drawable/ic_stat_spineup.xml
 │   └── make-icons.ps1         # перегенерация PNG-иконок PWA (System.Drawing)
 └── .github/
     └── workflows/
@@ -133,6 +135,42 @@ Node 24 → JDK 21 (temurin) → Android SDK → Gradle (с кэшем `gradle/a
 ### Иконки приложения
 - **PWA:** `assets/icons/icon-192.png` и `icon-512.png` прописаны в `manifest.json`, `sw.js` и `index.html`. Перегенерация (Windows): `powershell -ExecutionPolicy Bypass -File scripts/make-icons.ps1`.
 - **Android launcher:** `node scripts/generate-android-icons.mjs` рисует `mipmap-*/ic_launcher(.round).png` и `ic_launcher_foreground.png` (adaptive) в фирменных цветах и перекрашивает `ic_launcher_background` в `#0B1120`. Скрипт без зависимостей (свой PNG-энкодер), поэтому запускается и в CI, и локально.
+- **Иконка уведомлений:** тот же скрипт пишет `res/drawable/ic_stat_spineup.xml` — монохромный Android Vector Drawable (стрелка вверх, `#FFFFFF`, `24dp × 24dp`). Имя ресурса указано в `capacitor.config.json` → `plugins.LocalNotifications.smallIcon`, цвет тонировки — `iconColor: "#38bdf8"`. Скрипт запускается **после** `npx cap sync android` и **до** `gradlew`, поэтому drawable попадает в собранный APK.
+
+## Локальные напоминания (Android)
+
+Полностью локальные уведомления через `@capacitor/local-notifications` (`^9.0.0`, peer `@capacitor/core >= 9`): **никаких серверов, push-токенов и сетевых запросов** — Android планирует уведомления сам через `AlarmManager` и восстанавливает их после перезагрузки.
+
+**Что умеет (вкладка «Данные» → карточка «Напоминания (Android)»):**
+
+| Напоминание | ID | По умолчанию | Текст | Тап открывает |
+|---|---|---|---|---|
+| Утренний замер роста | `101` | `08:00` | «Замерь рост у стены сразу после сна и запиши в SpineUp» | вкладку «Рост» (`extra.tab: 'height'`) |
+| Вечерняя декомпрессия спины | `102` | `21:00` | «Пора пройти комплекс декомпрессии и расслабить спину перед сном» | «Сегодня» (`extra.tab: 'today'`) |
+| Дневные чек-ины осанки и челюсти | `201`, `202` | `13:00`, `17:00` | «Расправь плечи, убери шею от экрана, расслабь челюсть» | «Сегодня» (`extra.tab: 'today'`) |
+
+- У каждого напоминания тумблер и `<input type="time">` (у дневных — два поля времени). Значения хранятся в `settings.reminders` и переезжают в JSON-бэкапе.
+- Кнопка **«Отправить тест (через 3 сек)»** планирует одноразовое уведомление (`schedule: { at: Date.now() + 3000 }`), чтобы сразу проверить звук, иконку и канал.
+- В вебе (GitHub Pages) карточка полностью рабочая: настройки сохраняются в `localStorage`, но над карточкой видна плашка «работают в Android-приложении (APK)», а тест отвечает toast'ом — плагина нет, все функции безопасно превращаются в no-op.
+
+**Модуль `js/notifications.js`** (без bare-imports, доступ только через `window.Capacitor?.Plugins?.LocalNotifications`):
+
+| Функция | Что делает |
+|---|---|
+| `isNotificationsSupported()` | `Boolean(isNativeAndroid() && window.Capacitor?.Plugins?.LocalNotifications)` |
+| `ensureNotificationChannel()` | канал `spineup_reminders` («Напоминания SpineUp», `importance: 4`, `vibration: true`, свет `#38bdf8`) |
+| `checkNotificationPermission()` | `'granted' \| 'denied' \| 'prompt' \| 'unsupported'` без показа диалога |
+| `requestNotificationPermission()` | `checkPermissions()` → при необходимости `requestPermissions()`; возвращает `'granted' \| 'denied' \| 'unsupported'` |
+| `buildReminderPayloads(reminders)` | **чистая** функция: раскладывает настройки в массив уведомлений (ID, заголовок, текст, `extra.tab`, `schedule.on { hour, minute }`, `allowWhileIdle`) |
+| `syncReminders(reminders)` | отменяет весь пул `[101, 102, 201, 202]`, затем планирует включённые; возвращает `{ supported, scheduledIds }`. Без `Capacitor` — `{ supported: false, scheduledIds: [] }` |
+| `sendTestNotification()` | тестовое уведомление через 3 секунды |
+| `setupNotificationTapHandler(onOpenTab)` | слушает `localNotificationActionPerformed` и вызывает `onOpenTab(notification.extra.tab)` |
+
+**Поведение в APK:**
+- при включении любого тумблера сразу запрашивается разрешение; при отказе тумблер откатывается назад и показывается toast (статусы в карточке: «Разрешены / Запрещены / Не запрошены»);
+- `syncReminders()` вызывается после каждого изменения настроек, а на старте приложения — только если разрешение уже выдано (диалог не всплывает без действия пользователя), поэтому расписание восстанавливается после перезапуска и после импорта JSON-бэкапа;
+- планирование обёрнуто в `try/catch`: если конкретная прошивка ограничивает `allowWhileIdle` / exact alarms, уведомление планируется повторно без этого флага, а при полном отказе — просто пропускается (приложение не падает);
+- `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK` и `SCHEDULE_EXACT_ALARM` **мержит сам плагин** (в его `AndroidManifest.xml`), поэтому `android/app/src/main/AndroidManifest.xml` руками патчить не нужно — достаточно `npx cap sync android`.
 
 ## Профили, доп-блок и авто-тренировка
 
@@ -165,7 +203,7 @@ PREP (settings.prepSeconds, по умолчанию 5с) → WORK → REST (sett
 - `requestWakeLock()` держит экран включённым на время сессии, `releaseWakeLock()` — на паузе/закрытии/финише;
 - звук и вибрация подчиняются `settings.sound` / `settings.vibrate`.
 
-Новые настройки (вкладка «Данные»): тумблер доп-блока, подготовка `3/5/10 сек`, отдых `15/25/30/45 сек`. Старый `localStorage` без этих полей загружается с дефолтами (`all`, `true`, `5`, `25`) — миграция не нужна.
+Новые настройки (вкладка «Данные»): тумблер доп-блока, подготовка `3/5/10 сек`, отдых `15/25/30/45 сек`. Старый `localStorage` без этих полей загружается с дефолтами (`all`, `true`, `5`, `25`) — миграция не нужна. Карточка «Напоминания (Android)» хранит `settings.reminders`, и бэкап без этого поля тоже получает дефолты (`false`, `08:00`, `21:00`, `13:00`/`17:00`) — подробности в разделе «Локальные напоминания (Android)».
 
 ### Цели, свои упражнения и автопрогрессия
 
@@ -190,7 +228,7 @@ PREP (settings.prepSeconds, по умолчанию 5с) → WORK → REST (sett
 
 ## Контекст для доработки в DeepSeek / Cline
 
-**Стек:** Vanilla ES Modules (`index.html`, `css/styles.css`, `js/exercises.js`, `js/storage.js`, `js/progression.js`, `js/chart.js`, `js/timer.js`, `js/workout.js`, `js/app.js`), PWA (`manifest.json`, `sw.js`), обёртка для Android через Capacitor 9 (`package.json`, `capacitor.config.json`, `scripts/build-dist.mjs`). Без сборщиков и фреймворков во фронтенде.
+**Стек:** Vanilla ES Modules (`index.html`, `css/styles.css`, `js/exercises.js`, `js/storage.js`, `js/progression.js`, `js/chart.js`, `js/timer.js`, `js/workout.js`, `js/notifications.js`, `js/app.js`), PWA (`manifest.json`, `sw.js`), обёртка для Android через Capacitor 9 (`package.json`, `capacitor.config.json`, `scripts/build-dist.mjs`). Без сборщиков и фреймворков во фронтенде.
 
 **Хранилище:** `localStorage` под ключом `spineup_data_v1`.
 
@@ -198,7 +236,14 @@ PREP (settings.prepSeconds, по умолчанию 5с) → WORK → REST (sett
 ```js
 state = {
   version: 1,
-  settings: { sound, vibrate, profile, includeExtraBlock, prepSeconds, restSeconds },
+  settings: {
+    sound, vibrate, profile, includeExtraBlock, prepSeconds, restSeconds,
+    reminders: {
+      morningHeight: { enabled, time: 'HH:MM' },
+      eveningWorkout: { enabled, time: 'HH:MM' },
+      posturePing: { enabled, times: ['HH:MM', 'HH:MM'] }
+    }
+  },
   days: {
     'YYYY-MM-DD': {
       exercises: { [exId]: { sets, amount, done } },
@@ -216,16 +261,18 @@ state = {
 
 **Публичный API модулей (на что можно опираться при доработках):**
 - `exercises.js` → `EXERCISES[]` (`id`, `title`, `category`, `categoryType`, `targetText`, `targetSets`, `defaultAmount`, `amountStep`, `unit`, `metricType: 'time' | 'reps'`, `defaultTimer`, `image`, `steps[]`, `tip`), `DAILY_HABITS[]`, `EXERCISE_CATEGORIES`, `CUSTOM_EXERCISE_METRICS`, `buildCustomExercise`, `applyExerciseOverride`, `getAllExercises({ exerciseOverrides, customExercises })`, `getActiveExercises({ profile, includeExtraBlock, exerciseOverrides, customExercises })`, `formatTargetText`.
-- `storage.js` → `getTodayKey`, `formatDateKey`, `parseDateKey`, `shiftDateKey`, `formatDateRu`, `formatShortDate`, `loadState`, `saveState`, `ensureDayData`, `getDayExercise`, `getDayCompletion`, `dayHasActivity`, `calculateStreak`, `getLast30DaysStats`, `getAllExerciseDefs`, `getEffectiveExerciseList`, `findExerciseDef`, `getBaseExerciseDef`, `setExerciseOverride`, `resetExerciseOverride`, `addCustomExercise`, `deleteCustomExercise`, `normalizeExerciseOverrides`, `normalizeCustomExercises`, `normalizeProgressionDismissed`, `saveHeightEntry`, `deleteHeightEntry`, `resetDay`, `clearAllData`, `exportBackupJson`, `parseImportJson`.
+- `storage.js` → `getTodayKey`, `formatDateKey`, `parseDateKey`, `shiftDateKey`, `formatDateRu`, `formatShortDate`, `loadState`, `saveState`, `ensureDayData`, `getDayExercise`, `getDayCompletion`, `dayHasActivity`, `calculateStreak`, `getLast30DaysStats`, `getAllExerciseDefs`, `getEffectiveExerciseList`, `findExerciseDef`, `getBaseExerciseDef`, `setExerciseOverride`, `resetExerciseOverride`, `addCustomExercise`, `deleteCustomExercise`, `normalizeExerciseOverrides`, `normalizeCustomExercises`, `normalizeProgressionDismissed`, `normalizeSettings`, `normalizeReminders`, `isValidReminderTime`, `DEFAULT_REMINDERS`, `saveHeightEntry`, `deleteHeightEntry`, `resetDay`, `clearAllData`, `exportBackupJson`, `parseImportJson`.
 - `progression.js` → `getProgressionSuggestions(state, list, { todayKey, limit })`, `applyProgressionSuggestion`, `dismissProgressionSuggestion`, `isProgressionSnoozed`, `getRecentTrainingDays`, `PROGRESSION_RULES`.
 - `chart.js` → `buildHeightSeries(heights, { rangeDays })`, `drawHeightChart(canvas, series)`, `HEIGHT_CHART_RANGES`, `formatShortHeightDate`.
 - `timer.js` → `class WorkoutTimer { setDuration, start, pause, toggle, reset, stop, totalSeconds, running }`, `formatSeconds`.
 - `workout.js` → `buildWorkoutItems(state, dateKey, exerciseList)`, `class WorkoutSession`, `WORKOUT_PHASES`.
+- `notifications.js` → `isNotificationsSupported`, `ensureNotificationChannel`, `checkNotificationPermission`, `requestNotificationPermission`, `buildReminderPayloads`, `syncReminders`, `sendTestNotification`, `setupNotificationTapHandler`, `REMINDER_CHANNEL_ID`, `REMINDER_IDS`, `REMINDER_POOL_IDS`, `TEST_NOTIFICATION_DELAY_MS`.
 
 **Правила, которые важно не сломать:**
 - Любое изменение слоя данных должно проходить через `ensureDayData` → объект дня, иначе `getDayCompletion` не увидит запись.
 - Новая дата = `shiftDateKey`/`formatDateKey` (локальное время, без `toISOString()` — иначе сдвиг дня в часовых поясах).
 - Картинки упражнений подключаются относительным путём `assets/img/<file>.jpg`; при отсутствии файла в модалке показывается fallback.
 - Список упражнений берётся только через `getEffectiveExerciseList(state)` / `findExerciseDef(state, id)`, иначе переопределённые цели и свои упражнения не попадут в UI и авто-тренировку.
-- При изменении HTML/CSS/JS поднимай `CACHE_NAME` в `sw.js` (сейчас `spineup-v5`) и добавляй новые файлы в `STATIC_ASSETS`, иначе у пользователей останется старая версия из кэша.
-- Проверки: `npm test` (рантайм-тесты ядра, включая старый JSON-бэкап, цели, свои упражнения и автопрогрессию), `node --check js/*.js`, `npm run build:web`.
+- При изменении HTML/CSS/JS поднимай `CACHE_NAME` в `sw.js` (сейчас `spineup-v6`) и добавляй новые файлы в `STATIC_ASSETS` (там уже есть `./js/notifications.js`), иначе у пользователей останется старая версия из кэша.
+- Плагины Capacitor подключаются только в `js/native.js` / `js/notifications.js` через `window.Capacitor?.Plugins`; bare-imports внутри `js/` запрещены (`npm test` это проверяет).
+- Проверки: `npm test` (рантайм-тесты ядра, включая старый JSON-бэкап, цели, свои упражнения, автопрогрессию, нормализацию `settings.reminders`, `buildReminderPayloads` и `syncReminders` с моком плагина), `node --check js/*.js`, `npm run build:web`.

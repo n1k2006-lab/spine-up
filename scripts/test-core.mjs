@@ -28,9 +28,11 @@ globalThis.localStorage = new MemoryStorage();
 const storage = await import('../js/storage.js');
 const progression = await import('../js/progression.js');
 const chart = await import('../js/chart.js');
+const notifications = await import('../js/notifications.js');
 const { buildWorkoutItems } = await import('../js/workout.js');
 
 const results = [];
+const asyncTests = [];
 
 function test(name, fn) {
   try {
@@ -39,6 +41,11 @@ function test(name, fn) {
   } catch (err) {
     results.push({ name, ok: false, error: err });
   }
+}
+
+// Асинхронные тесты (моки Capacitor) собираем отдельно и прогоняем после синхронных.
+function testAsync(name, fn) {
+  asyncTests.push({ name, fn });
 }
 
 function freshState() {
@@ -422,7 +429,247 @@ test('в js/ нет bare-imports (ни @capacitor, ни node_modules)', () => {
   }
 });
 
+// ---------- локальные напоминания (Android) ----------
+
+test('settings.reminders: дефолты для старого localStorage и бэкапа без напоминаний', () => {
+  localStorage.clear();
+  const fresh = storage.loadState();
+
+  assert.deepEqual(fresh.settings.reminders, {
+    morningHeight: { enabled: false, time: '08:00' },
+    eveningWorkout: { enabled: false, time: '21:00' },
+    posturePing: { enabled: false, times: ['13:00', '17:00'] }
+  });
+
+  // Старая запись в localStorage без поля reminders
+  localStorage.setItem(
+    'spineup_data_v1',
+    JSON.stringify({ version: 1, settings: { sound: false, vibrate: true }, days: {} })
+  );
+  const loaded = storage.loadState();
+  assert.deepEqual(loaded.settings.reminders, storage.DEFAULT_REMINDERS);
+  assert.equal(loaded.settings.sound, false);
+
+  // Старый JSON-бэкап без поля reminders
+  const imported = storage.parseImportJson(JSON.stringify({ settings: { sound: true }, days: {} }));
+  assert.deepEqual(imported.settings.reminders, storage.DEFAULT_REMINDERS);
+});
+
+test('settings.reminders: невалидное время (99:99) откатывается к дефолту', () => {
+  const imported = storage.parseImportJson(
+    JSON.stringify({
+      days: {},
+      settings: {
+        reminders: {
+          morningHeight: { enabled: true, time: '99:99' },
+          eveningWorkout: { enabled: 'yes', time: '25:00' },
+          posturePing: { enabled: true, times: ['17:30', '8:5', '13:00'] }
+        }
+      }
+    })
+  );
+
+  assert.deepEqual(imported.settings.reminders.morningHeight, { enabled: true, time: '08:00' });
+  assert.deepEqual(imported.settings.reminders.eveningWorkout, { enabled: false, time: '21:00' });
+  // Валидные значения сохраняются по порядку, мусор отбрасывается
+  assert.deepEqual(imported.settings.reminders.posturePing, {
+    enabled: true,
+    times: ['17:30', '13:00']
+  });
+
+  // Дефолты не мутируются нормализацией
+  assert.deepEqual(storage.DEFAULT_REMINDERS.posturePing.times, ['13:00', '17:00']);
+  assert.equal(storage.isValidReminderTime('08:00'), true);
+  assert.equal(storage.isValidReminderTime('8:00'), false);
+  assert.equal(storage.isValidReminderTime('24:00'), false);
+});
+
+test('buildReminderPayloads: выключено всё → 0, включено всё → 4 уведомления', () => {
+  assert.deepEqual(notifications.buildReminderPayloads(storage.DEFAULT_REMINDERS), []);
+  assert.deepEqual(notifications.buildReminderPayloads(undefined), []);
+
+  const payloads = notifications.buildReminderPayloads({
+    morningHeight: { enabled: true, time: '07:30' },
+    eveningWorkout: { enabled: true, time: '21:45' },
+    posturePing: { enabled: true, times: ['13:15', '17:05'] }
+  });
+
+  assert.equal(payloads.length, 4);
+  assert.deepEqual(payloads.map((item) => item.id), [101, 102, 201, 202]);
+  assert.deepEqual(
+    payloads.map((item) => [item.schedule.on.hour, item.schedule.on.minute]),
+    [
+      [7, 30],
+      [21, 45],
+      [13, 15],
+      [17, 5]
+    ]
+  );
+  assert.deepEqual(payloads.map((item) => item.extra.tab), ['height', 'today', 'today', 'today']);
+  assert.deepEqual(payloads.map((item) => item.title), [
+    'Утренний замер роста',
+    'Вечерняя разгрузка спины',
+    'Проверка осанки и челюсти',
+    'Проверка осанки и челюсти'
+  ]);
+  assert.equal(payloads[0].body, 'Замерь рост у стены сразу после сна и запиши в SpineUp');
+  assert.equal(payloads[1].body, 'Пора пройти комплекс декомпрессии и расслабить спину перед сном');
+  assert.equal(payloads[2].body, 'Расправь плечи, убери шею от экрана, расслабь челюсть');
+  assert.ok(payloads.every((item) => item.schedule.allowWhileIdle === true));
+  assert.ok(payloads.every((item) => item.channelId === notifications.REMINDER_CHANNEL_ID));
+
+  // Частичное включение: только дневные пинги
+  const onlyPings = notifications.buildReminderPayloads({
+    morningHeight: { enabled: false, time: '08:00' },
+    eveningWorkout: { enabled: false, time: '21:00' },
+    posturePing: { enabled: true, times: ['13:00', '17:00'] }
+  });
+  assert.deepEqual(onlyPings.map((item) => item.id), [201, 202]);
+});
+
+// Мок window.Capacitor.Plugins.LocalNotifications: без Android-устройства проверяем
+// порядок вызовов плагина (отмена старого пула → планирование нового).
+function installFakeCapacitor(overrides = {}) {
+  const calls = { canceled: [], scheduled: [], channels: [], permissionsRequested: 0 };
+
+  const plugin = {
+    createChannel: async (channel) => {
+      calls.channels.push(channel);
+    },
+    cancel: async ({ notifications: list }) => {
+      calls.canceled.push(...list.map((item) => item.id));
+    },
+    schedule: async ({ notifications: list }) => {
+      calls.scheduled.push(...list);
+    },
+    checkPermissions: async () => ({ display: 'granted' }),
+    requestPermissions: async () => {
+      calls.permissionsRequested += 1;
+      return { display: 'granted' };
+    },
+    addListener: () => ({ remove() {} }),
+    ...overrides
+  };
+
+  globalThis.window = {
+    Capacitor: { isNativePlatform: () => true, Plugins: { LocalNotifications: plugin } }
+  };
+
+  return calls;
+}
+
+testAsync('syncReminders: отменяет пул 101/102/201/202 и планирует включённые', async () => {
+  const calls = installFakeCapacitor();
+  assert.equal(notifications.isNotificationsSupported(), true);
+
+  const result = await notifications.syncReminders({
+    morningHeight: { enabled: true, time: '08:00' },
+    eveningWorkout: { enabled: false, time: '21:00' },
+    posturePing: { enabled: true, times: ['13:00', '17:00'] }
+  });
+
+  assert.deepEqual(result, { supported: true, scheduledIds: [101, 201, 202] });
+  assert.deepEqual(calls.canceled, [101, 102, 201, 202]);
+  assert.equal(calls.channels[0].id, notifications.REMINDER_CHANNEL_ID);
+  assert.equal(calls.channels[0].importance, 4);
+  assert.equal(calls.channels[0].vibration, true);
+  assert.deepEqual(
+    calls.scheduled.map((item) => item.id),
+    [101, 201, 202]
+  );
+  assert.deepEqual(calls.scheduled[1].schedule.on, { hour: 13, minute: 0 });
+
+  // Всё выключено → только отмена, ничего не планируем
+  calls.scheduled.length = 0;
+  const empty = await notifications.syncReminders(storage.DEFAULT_REMINDERS);
+  assert.deepEqual(empty.scheduledIds, []);
+  assert.equal(calls.scheduled.length, 0);
+
+  delete globalThis.window;
+});
+
+testAsync('syncReminders без Capacitor — безопасный no-op', async () => {
+  delete globalThis.window;
+
+  assert.equal(notifications.isNotificationsSupported(), false);
+  assert.deepEqual(await notifications.syncReminders(storage.DEFAULT_REMINDERS), {
+    supported: false,
+    scheduledIds: []
+  });
+  assert.equal(await notifications.requestNotificationPermission(), 'unsupported');
+  assert.equal(await notifications.sendTestNotification(), false);
+
+  // Обычный браузер: window есть, но нативного плагина нет
+  globalThis.window = {};
+  assert.deepEqual(await notifications.syncReminders(storage.DEFAULT_REMINDERS), {
+    supported: false,
+    scheduledIds: []
+  });
+  delete globalThis.window;
+});
+
+testAsync('sendTestNotification планирует уведомление через 3 секунды', async () => {
+  const calls = installFakeCapacitor();
+
+  const sent = await notifications.sendTestNotification();
+  assert.equal(sent, true);
+
+  const testNotification = calls.scheduled.find(
+    (item) => item.id === notifications.TEST_NOTIFICATION_ID
+  );
+  assert.ok(testNotification, 'тестовое уведомление должно быть запланировано');
+
+  const delay = testNotification.schedule.at.getTime() - Date.now();
+  assert.ok(delay > 2000 && delay <= 3200, `задержка ${delay} мс`);
+
+  delete globalThis.window;
+});
+
+testAsync('requestNotificationPermission: отказ пользователя → denied', async () => {
+  installFakeCapacitor({
+    checkPermissions: async () => ({ display: 'prompt' }),
+    requestPermissions: async () => ({ display: 'denied' })
+  });
+
+  assert.equal(await notifications.requestNotificationPermission(), 'denied');
+  assert.equal(await notifications.checkNotificationPermission(), 'prompt');
+
+  delete globalThis.window;
+});
+
+testAsync('setupNotificationTapHandler открывает вкладку из extra.tab', async () => {
+  let listener = null;
+  installFakeCapacitor({
+    addListener: (eventName, callback) => {
+      listener = { eventName, callback };
+      return { remove() {} };
+    }
+  });
+
+  const opened = [];
+  const stop = notifications.setupNotificationTapHandler((tab) => opened.push(tab));
+
+  assert.equal(listener.eventName, 'localNotificationActionPerformed');
+  listener.callback({ notification: { extra: { tab: 'height' } } });
+  listener.callback({ extra: { tab: 'today' } });
+  listener.callback({ notification: { extra: {} } });
+
+  assert.deepEqual(opened, ['height', 'today']);
+  assert.equal(typeof stop, 'function');
+
+  delete globalThis.window;
+});
+
 // ---------- итоги ----------
+
+for (const { name, fn } of asyncTests) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+  } catch (err) {
+    results.push({ name, ok: false, error: err });
+  }
+}
 
 let failed = 0;
 for (const result of results) {

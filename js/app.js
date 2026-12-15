@@ -23,13 +23,22 @@ import {
   resetDay,
   clearAllData,
   exportBackupJson,
-  parseImportJson
+  parseImportJson,
+  isValidReminderTime
 } from './storage.js';
 import { getProgressionSuggestions, applyProgressionSuggestion, dismissProgressionSuggestion } from './progression.js';
 import { HEIGHT_CHART_RANGES, buildHeightSeries, drawHeightChart } from './chart.js';
 import { WorkoutTimer, formatSeconds } from './timer.js';
 import { buildWorkoutItems, WorkoutSession, WORKOUT_PHASES } from './workout.js';
 import { hapticImpact, initStatusBar, setupBackButton, exitApp } from './native.js';
+import {
+  isNotificationsSupported,
+  checkNotificationPermission,
+  requestNotificationPermission,
+  syncReminders,
+  sendTestNotification,
+  setupNotificationTapHandler
+} from './notifications.js';
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 52; // r = 52 в SVG
 
@@ -46,6 +55,8 @@ let lastHeightFormDate = null;
 let toastTimer = null;
 let workout = null;
 let lastWorkoutPhase = null;
+// 'granted' | 'denied' | 'prompt' | 'unsupported' — статус разрешения на уведомления
+let notificationPermission = 'unsupported';
 
 // DOM-элементы
 const els = {
@@ -93,6 +104,16 @@ const els = {
   toggleExtraBlock: document.getElementById('toggle-extra-block'),
   selectPrepSeconds: document.getElementById('select-prep-seconds'),
   selectRestSeconds: document.getElementById('select-rest-seconds'),
+  remindersStatus: document.getElementById('reminders-status'),
+  remindersNote: document.getElementById('reminders-note'),
+  reminderMorningEnabled: document.getElementById('reminder-morning-enabled'),
+  reminderMorningTime: document.getElementById('reminder-morning-time'),
+  reminderEveningEnabled: document.getElementById('reminder-evening-enabled'),
+  reminderEveningTime: document.getElementById('reminder-evening-time'),
+  reminderPostureEnabled: document.getElementById('reminder-posture-enabled'),
+  reminderPostureTime0: document.getElementById('reminder-posture-time-0'),
+  reminderPostureTime1: document.getElementById('reminder-posture-time-1'),
+  reminderTestBtn: document.getElementById('reminder-test-btn'),
   exportBtn: document.getElementById('export-btn'),
   importInput: document.getElementById('import-input'),
   resetDayBtn: document.getElementById('reset-day-btn'),
@@ -523,6 +544,195 @@ function renderSettingsTab() {
   els.toggleExtraBlock.checked = Boolean(state.settings.includeExtraBlock);
   els.selectPrepSeconds.value = String(state.settings.prepSeconds);
   els.selectRestSeconds.value = String(state.settings.restSeconds);
+  renderReminderSettings();
+}
+
+// ========================
+// Напоминания (локальные уведомления Android)
+// ========================
+
+const REMINDER_STATUS_LABELS = {
+  granted: 'Разрешены',
+  denied: 'Запрещены',
+  prompt: 'Не запрошены',
+  unsupported: 'Только APK'
+};
+
+const REMINDER_NOTE_WEB =
+  'Локальные напоминания работают в Android-приложении (APK). Настройки сохраняются и включатся после установки APK.';
+
+function renderReminderSettings() {
+  const reminders = state.settings.reminders;
+
+  els.reminderMorningEnabled.checked = reminders.morningHeight.enabled;
+  els.reminderMorningTime.value = reminders.morningHeight.time;
+  els.reminderEveningEnabled.checked = reminders.eveningWorkout.enabled;
+  els.reminderEveningTime.value = reminders.eveningWorkout.time;
+  els.reminderPostureEnabled.checked = reminders.posturePing.enabled;
+  els.reminderPostureTime0.value = reminders.posturePing.times[0];
+  els.reminderPostureTime1.value = reminders.posturePing.times[1];
+
+  const supported = isNotificationsSupported();
+  const status = supported ? notificationPermission : 'unsupported';
+
+  els.remindersStatus.textContent = REMINDER_STATUS_LABELS[status] ?? REMINDER_STATUS_LABELS.unsupported;
+  els.remindersStatus.className = `reminders-status ${status}`;
+
+  if (!supported) {
+    els.remindersNote.textContent = REMINDER_NOTE_WEB;
+  } else if (status === 'granted') {
+    els.remindersNote.textContent =
+      'Разрешение выдано: напоминания придут в выбранное время, даже когда приложение закрыто.';
+  } else if (status === 'denied') {
+    els.remindersNote.textContent =
+      'Уведомления запрещены. Разреши их для SpineUp в настройках Android — и напоминания заработают.';
+  } else {
+    els.remindersNote.textContent =
+      'Разрешение ещё не запрошено: включи любой тумблер, и Android спросит его.';
+  }
+}
+
+function getReminderTime(kind, index) {
+  const reminder = state.settings.reminders[kind];
+  if (Array.isArray(reminder.times)) return reminder.times[index] ?? reminder.times[0];
+  return reminder.time;
+}
+
+// Пересобирает расписание в APK, если разрешение уже выдано. В вебе — no-op.
+async function syncReminderSchedule() {
+  if (!isNotificationsSupported()) return { supported: false, scheduledIds: [] };
+  if (notificationPermission !== 'granted') return { supported: true, scheduledIds: [] };
+  return syncReminders(state.settings.reminders);
+}
+
+async function handleReminderToggle(kind, input) {
+  const wanted = input.checked;
+
+  // В APK при включении сразу просим разрешение; отказ — откатываем тумблер.
+  if (wanted && isNotificationsSupported()) {
+    notificationPermission = await requestNotificationPermission();
+
+    if (notificationPermission !== 'granted') {
+      input.checked = false;
+      renderReminderSettings();
+      showToast(
+        notificationPermission === 'denied'
+          ? 'Уведомления запрещены в Android — напоминания не включены'
+          : 'Не удалось получить разрешение на уведомления'
+      );
+      return;
+    }
+  }
+
+  state.settings.reminders[kind].enabled = wanted;
+  saveState(state);
+
+  const result = await syncReminderSchedule();
+  renderSettingsTab();
+
+  if (!isNotificationsSupported()) {
+    showToast('Настройки сохранены — напоминания включатся в APK');
+    return;
+  }
+
+  if (wanted) {
+    showToast(
+      result.scheduledIds.length > 0
+        ? `Напоминание включено (${result.scheduledIds.length} шт.)`
+        : 'Не удалось запланировать напоминание'
+    );
+  } else {
+    showToast('Напоминание выключено');
+  }
+}
+
+function applyReminderTime(kind, index, input) {
+  const value = input.value;
+
+  if (!isValidReminderTime(value)) {
+    input.value = getReminderTime(kind, index);
+    showToast('Время нужно в формате ЧЧ:ММ');
+    return;
+  }
+
+  const reminder = state.settings.reminders[kind];
+  if (Array.isArray(reminder.times)) reminder.times[index] = value;
+  else reminder.time = value;
+
+  saveState(state);
+  void syncReminderSchedule();
+  if (!isNotificationsSupported()) showToast('Время сохранено');
+}
+
+function bindReminderEvents() {
+  const toggles = [
+    ['morningHeight', els.reminderMorningEnabled],
+    ['eveningWorkout', els.reminderEveningEnabled],
+    ['posturePing', els.reminderPostureEnabled]
+  ];
+
+  for (const [kind, input] of toggles) {
+    input.addEventListener('change', () => {
+      void handleReminderToggle(kind, input);
+    });
+  }
+
+  const timeInputs = [
+    ['morningHeight', 0, els.reminderMorningTime],
+    ['eveningWorkout', 0, els.reminderEveningTime],
+    ['posturePing', 0, els.reminderPostureTime0],
+    ['posturePing', 1, els.reminderPostureTime1]
+  ];
+
+  for (const [kind, index, input] of timeInputs) {
+    input.addEventListener('change', () => applyReminderTime(kind, index, input));
+  }
+
+  els.reminderTestBtn.addEventListener('click', () => {
+    void sendReminderTest();
+  });
+}
+
+async function sendReminderTest() {
+  if (!isNotificationsSupported()) {
+    showToast('Тест доступен в Android-приложении (APK)');
+    return;
+  }
+
+  if (notificationPermission !== 'granted') {
+    notificationPermission = await requestNotificationPermission();
+    renderReminderSettings();
+  }
+
+  if (notificationPermission !== 'granted') {
+    showToast('Разреши уведомления, чтобы увидеть тест');
+    return;
+  }
+
+  const sent = await sendTestNotification();
+  showToast(sent ? 'Тест придёт через 3 секунды' : 'Не удалось отправить тест');
+}
+
+// Стартовая инициализация: обработчик тапа + восстановление расписания после
+// перезапуска приложения или импорта JSON-бэкапа (только при выданном разрешении).
+async function initNotifications() {
+  if (!isNotificationsSupported()) {
+    notificationPermission = 'unsupported';
+    renderReminderSettings();
+    return;
+  }
+
+  setupNotificationTapHandler((tab) => {
+    switchTab(tab);
+    renderAll();
+  });
+
+  notificationPermission = await checkNotificationPermission();
+  renderReminderSettings();
+
+  if (notificationPermission === 'granted') {
+    await syncReminders(state.settings.reminders);
+  }
 }
 
 // ========================
@@ -1271,6 +1481,9 @@ function bindEvents() {
     saveState(state);
   });
 
+  // Напоминания (Android): тумблеры, время, тест
+  bindReminderEvents();
+
   // Экспорт / Импорт JSON
   els.exportBtn.addEventListener('click', () => {
     const json = exportBackupJson(state);
@@ -1292,6 +1505,8 @@ function bindEvents() {
       state = parseImportJson(text);
       saveState(state);
       renderAll();
+      // Импорт мог принести другие настройки напоминаний — пересобираем расписание.
+      void syncReminderSchedule();
       showToast('Данные успешно восстановлены');
     } catch (err) {
       showToast(err.message || 'Ошибка чтения файла');
@@ -1312,6 +1527,8 @@ function bindEvents() {
     if (!confirm('Удалить всю историю тренировок и замеров роста? Это действие необратимо.')) return;
     state = clearAllData();
     renderAll();
+    // Напоминания сброшены к дефолтам (выключены) — снимаем старое расписание.
+    void syncReminderSchedule();
     showToast('Вся история очищена');
   });
 
@@ -1377,3 +1594,6 @@ renderAll();
 // Нативный слой: в браузере безопасно ничего не делает
 initStatusBar();
 setupBackButton(handleAndroidBack);
+
+// Локальные напоминания: обработчик тапа + восстановление расписания (только APK)
+void initNotifications();

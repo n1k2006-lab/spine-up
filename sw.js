@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spineup-v5';
+const CACHE_NAME = 'spineup-v6';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const STATIC_ASSETS = [
   './js/chart.js',
   './js/timer.js',
   './js/native.js',
+  './js/notifications.js',
   './js/workout.js',
   './js/app.js',
   './assets/icons/icon-192.png',

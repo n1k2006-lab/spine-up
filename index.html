@@ -195,6 +195,47 @@
           </label>
         </div>
 
+        <div class="card settings-group reminders-card">
+          <div class="reminders-head">
+            <h2 class="card-title">Напоминания (Android)</h2>
+            <span class="reminders-status" id="reminders-status">Только APK</span>
+          </div>
+          <p class="reminders-note" id="reminders-note">
+            Локальные напоминания работают в Android-приложении (APK). Настройки сохраняются и включатся после установки APK.
+          </p>
+
+          <div class="reminder-row">
+            <label class="reminder-toggle">
+              <input type="checkbox" id="reminder-morning-enabled" />
+              <span>Утренний замер роста</span>
+            </label>
+            <input class="time-input" type="time" id="reminder-morning-time" step="60" value="08:00" aria-label="Время утреннего замера роста" />
+          </div>
+
+          <div class="reminder-row">
+            <label class="reminder-toggle">
+              <input type="checkbox" id="reminder-evening-enabled" />
+              <span>Вечерняя декомпрессия спины</span>
+            </label>
+            <input class="time-input" type="time" id="reminder-evening-time" step="60" value="21:00" aria-label="Время вечерней декомпрессии" />
+          </div>
+
+          <div class="reminder-row reminder-row-multi">
+            <label class="reminder-toggle">
+              <input type="checkbox" id="reminder-posture-enabled" />
+              <span>Дневные напоминания (осанка и челюсть)</span>
+            </label>
+            <div class="reminder-times">
+              <input class="time-input" type="time" id="reminder-posture-time-0" step="60" value="13:00" aria-label="Первое дневное напоминание" />
+              <input class="time-input" type="time" id="reminder-posture-time-1" step="60" value="17:00" aria-label="Второе дневное напоминание" />
+            </div>
+          </div>
+
+          <button class="btn btn-secondary full-width" type="button" id="reminder-test-btn">
+            🔔 Отправить тест (через 3 сек)
+          </button>
+        </div>
+
         <div class="card settings-group">
           <h2 class="card-title">Резервное копирование</h2>
           <p class="muted-text">Все данные хранятся локально в браузере (localStorage). Можно перенести на другое устройство через JSON.</p>

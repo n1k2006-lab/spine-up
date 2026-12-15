@@ -5,6 +5,8 @@
 //   1. mipmap-*/ic_launcher.png + ic_launcher_round.png — полная иконка (градиент + стрелка)
 //   2. mipmap-*/ic_launcher_foreground.png              — прозрачный фон, только стрелка (adaptive icon)
 //   3. values/ic_launcher_background.xml                — цвет фона adaptive icon → #0B1120
+//   4. drawable/ic_stat_spineup.xml                     — монохромная (белая) иконка уведомлений для
+//                                                         @capacitor/local-notifications (smallIcon)
 //
 // Запуск: node scripts/generate-android-icons.mjs [путь-к-android, по умолчанию ./android]
 import { deflateSync } from 'node:zlib';
@@ -180,6 +182,37 @@ function renderPng(size, sample) {
   return encodePng(size, rgba);
 }
 
+// ---------- notification icon (Vector Drawable) ----------
+
+// Иконка уведомлений должна быть монохромной: Android сам тонирует её в iconColor
+// (#38bdf8 из capacitor.config.json), поэтому в drawable только белая заливка.
+const NOTIFICATION_ICON_FILE = 'ic_stat_spineup.xml';
+const NOTIFICATION_ICON_SIZE_DP = 24;
+
+function buildNotificationDrawable() {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!-- Сгенерировано scripts/generate-android-icons.mjs. Монохромная иконка уведомлений SpineUp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="${NOTIFICATION_ICON_SIZE_DP}dp"
+    android:height="${NOTIFICATION_ICON_SIZE_DP}dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,3L20,11L15.2,11L15.2,21L8.8,21L8.8,11L4,11Z" />
+</vector>
+`;
+}
+
+function writeNotificationIcon(resDir) {
+  const drawableDir = path.join(resDir, 'drawable');
+  mkdirSync(drawableDir, { recursive: true });
+
+  const file = path.join(drawableDir, NOTIFICATION_ICON_FILE);
+  writeFileSync(file, buildNotificationDrawable(), 'utf8');
+  console.log(`[android-icons] drawable/${NOTIFICATION_ICON_FILE}: ${NOTIFICATION_ICON_SIZE_DP}dp, #FFFFFF`);
+}
+
 // ---------- main ----------
 
 const androidDir = process.argv[2] ?? 'android';
@@ -222,5 +255,8 @@ if (existsSync(backgroundColorFile)) {
     console.log(`[android-icons] ic_launcher_background → ${BACKGROUND_COLOR}`);
   }
 }
+
+// Монохромная иконка для локальных уведомлений (plugins.LocalNotifications.smallIcon).
+writeNotificationIcon(resDir);
 
 console.log(`[android-icons] готово: ${written} PNG в ${path.relative(process.cwd(), resDir)}`);

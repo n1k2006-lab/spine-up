@@ -56,6 +56,55 @@ export function formatShortDate(dateKey) {
 const PROFILE_VALUES = ['all', 'morning', 'evening'];
 const PREP_SECONDS_VALUES = [3, 5, 10];
 const REST_SECONDS_VALUES = [15, 25, 30, 45];
+const REMINDER_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+const POSTURE_PING_SLOTS = 2;
+
+// Дефолты локальных напоминаний (Android, офлайн). Настройки хранятся вместе с
+// остальными settings, поэтому переезжают в JSON-бэкапе и не требуют сервера.
+export const DEFAULT_REMINDERS = {
+  morningHeight: { enabled: false, time: '08:00' },
+  eveningWorkout: { enabled: false, time: '21:00' },
+  posturePing: { enabled: false, times: ['13:00', '17:00'] }
+};
+
+// Валидация формата времени ЧЧ:ММ (24 часа, ведущие нули).
+export function isValidReminderTime(value) {
+  return typeof value === 'string' && REMINDER_TIME_PATTERN.test(value);
+}
+
+function asObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+// Приводит settings.reminders к актуальной схеме: старые бэкапы без напоминаний
+// получают дефолты, а мусор вместо времени откатывается к '08:00' / '21:00' / '13:00, 17:00'.
+export function normalizeReminders(raw) {
+  const source = asObject(raw);
+  const morning = asObject(source.morningHeight);
+  const evening = asObject(source.eveningWorkout);
+  const posture = asObject(source.posturePing);
+
+  const rawTimes = Array.isArray(posture.times) ? posture.times.filter(isValidReminderTime) : [];
+  const uniqueTimes = [...new Set(rawTimes)].slice(0, POSTURE_PING_SLOTS);
+  const times = DEFAULT_REMINDERS.posturePing.times.map(
+    (fallback, index) => uniqueTimes[index] ?? fallback
+  );
+
+  return {
+    morningHeight: {
+      enabled: morning.enabled === true,
+      time: isValidReminderTime(morning.time) ? morning.time : DEFAULT_REMINDERS.morningHeight.time
+    },
+    eveningWorkout: {
+      enabled: evening.enabled === true,
+      time: isValidReminderTime(evening.time) ? evening.time : DEFAULT_REMINDERS.eveningWorkout.time
+    },
+    posturePing: {
+      enabled: posture.enabled === true,
+      times
+    }
+  };
+}
 
 // Приводит settings к актуальной схеме. Старые бэкапы (без новых полей)
 // получают значения по умолчанию, некорректные значения — тоже.
@@ -69,7 +118,8 @@ export function normalizeSettings(raw) {
     profile: PROFILE_VALUES.includes(raw?.profile) ? raw.profile : 'all',
     includeExtraBlock: typeof raw?.includeExtraBlock === 'boolean' ? raw.includeExtraBlock : true,
     prepSeconds: PREP_SECONDS_VALUES.includes(prep) ? prep : 5,
-    restSeconds: REST_SECONDS_VALUES.includes(rest) ? rest : 25
+    restSeconds: REST_SECONDS_VALUES.includes(rest) ? rest : 25,
+    reminders: normalizeReminders(raw?.reminders)
   };
 }
 
