@@ -1037,3 +1037,288 @@ body {
 .workout-circle {
   margin: 4px auto;
 }
+
+/* Height chart (canvas) */
+.height-chart-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.chart-title {
+  margin-bottom: 2px;
+}
+
+.chart-caption {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.chart-range-switch {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 3px;
+  padding: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.chart-range-switch .seg-btn {
+  padding: 5px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.legend-dot.morning {
+  background: var(--primary);
+}
+
+.legend-dot.evening {
+  background: var(--success);
+}
+
+.legend-diff {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chart-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.height-chart {
+  display: block;
+  width: 100%;
+  height: 190px;
+}
+
+.chart-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  min-height: 190px;
+  padding: 14px;
+  background: var(--surface-2);
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.chart-empty-ico {
+  font-size: 22px;
+}
+
+.chart-empty-hint {
+  font-size: 11px;
+  max-width: 270px;
+}
+
+/* Мягкая автопрогрессия */
+.progression-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.progression-wrap:empty {
+  display: none;
+}
+
+.progression-card {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.1), var(--surface));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.progression-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+.progression-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.progression-text {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.progression-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.progression-actions .btn {
+  flex: 1;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+/* Заголовки секций с кнопками */
+.section-actions {
+  display: flex;
+  align-items: center;
+
+.ex-title-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+  gap: 8px;
+}
+
+.btn-tiny {
+  padding: 6px 10px;
+  font-size: 12px;
+  border-radius: 9px;
+}
+
+/* Редактор цели в модалке упражнения */
+.goal-editor {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.goal-editor-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.goal-editor-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.goal-editor-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.goal-editor-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.goal-editor-actions .btn,
+.goal-editor .btn-danger {
+  padding: 9px 10px;
+  font-size: 12px;
+}
+
+/* Форма своего упражнения */
+.custom-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field select {
+  width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.field select:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.chip-check-row {
+  display: flex;
+  gap: 8px;
+}
+
+.chip-check {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chip-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+
+.chip-check input:checked + span {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* Метка своего упражнения в карточке */
+.custom-flag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.16);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+

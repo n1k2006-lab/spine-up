@@ -1,4 +1,12 @@
-import { EXERCISES, DAILY_HABITS } from './exercises.js';
+import {
+  DAILY_HABITS,
+  MAX_EXERCISE_AMOUNT,
+  MAX_TARGET_SETS,
+  buildCustomExercise,
+  findBaseExercise,
+  getActiveExercises,
+  getAllExercises
+} from './exercises.js';
 
 const STORAGE_KEY = 'spineup_data_v1';
 
@@ -70,8 +78,72 @@ function createDefaultState() {
     version: 1,
     settings: normalizeSettings(null),
     days: {},
-    heights: {}
+    heights: {},
+    exerciseOverrides: {},
+    customExercises: [],
+    progressionDismissed: {}
   };
+}
+
+// ---------- нормализация новых полей состояния ----------
+
+function toBoundedInt(value, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+// { [exId]: { targetSets, defaultAmount } } — переопределение цели любого упражнения.
+export function normalizeExerciseOverrides(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+
+  for (const [exId, value] of Object.entries(raw)) {
+    if (typeof exId !== 'string' || !exId) continue;
+    if (!value || typeof value !== 'object') continue;
+
+    const override = {};
+    const sets = toBoundedInt(value.targetSets, 1, MAX_TARGET_SETS);
+    const amount = toBoundedInt(value.defaultAmount, 1, MAX_EXERCISE_AMOUNT);
+    if (sets !== null) override.targetSets = sets;
+    if (amount !== null) override.defaultAmount = amount;
+    if (Object.keys(override).length > 0) out[exId] = override;
+  }
+
+  return out;
+}
+
+// Свои упражнения в схеме базовых: id custom_<timestamp>, isCustom: true.
+export function normalizeCustomExercises(raw) {
+  if (!Array.isArray(raw)) return [];
+
+  const seen = new Set();
+  const out = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    if (typeof item.id !== 'string' || !item.id.startsWith('custom_')) continue;
+    if (seen.has(item.id)) continue;
+
+    seen.add(item.id);
+    out.push(buildCustomExercise(item));
+  }
+
+  return out;
+}
+
+// { [exId]: 'YYYY-MM-DD' } — когда предложение прогрессии было принято / отложено.
+export function normalizeProgressionDismissed(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+
+  for (const [exId, dateKey] of Object.entries(raw)) {
+    if (typeof exId !== 'string' || !exId) continue;
+    if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+    out[exId] = dateKey;
+  }
+
+  return out;
 }
 
 export function loadState() {
@@ -83,7 +155,10 @@ export function loadState() {
       version: 1,
       settings: normalizeSettings(parsed?.settings),
       days: parsed?.days && typeof parsed.days === 'object' ? parsed.days : {},
-      heights: parsed?.heights && typeof parsed.heights === 'object' ? parsed.heights : {}
+      heights: parsed?.heights && typeof parsed.heights === 'object' ? parsed.heights : {},
+      exerciseOverrides: normalizeExerciseOverrides(parsed?.exerciseOverrides),
+      customExercises: normalizeCustomExercises(parsed?.customExercises),
+      progressionDismissed: normalizeProgressionDismissed(parsed?.progressionDismissed)
     };
   } catch (err) {
     console.error('Ошибка чтения localStorage:', err);
@@ -99,6 +174,36 @@ export function saveState(state) {
   }
 }
 
+// ---------- единый селектор упражнений ----------
+
+// Все упражнения (базовые + свои) с актуальными целями.
+export function getAllExerciseDefs(state) {
+  return getAllExercises({
+    exerciseOverrides: state?.exerciseOverrides,
+    customExercises: state?.customExercises
+  });
+}
+
+// Эффективный список для активного профиля: учитывает profile, includeExtraBlock,
+// exerciseOverrides и customExercises.
+export function getEffectiveExerciseList(state, { profile, includeExtraBlock } = {}) {
+  return getActiveExercises({
+    profile: profile ?? state?.settings?.profile ?? 'all',
+    includeExtraBlock: includeExtraBlock ?? state?.settings?.includeExtraBlock ?? true,
+    exerciseOverrides: state?.exerciseOverrides,
+    customExercises: state?.customExercises
+  });
+}
+
+export function findExerciseDef(state, exId) {
+  return getAllExerciseDefs(state).find((exercise) => exercise.id === exId) ?? null;
+}
+
+// Базовое (заводское) значение цели без переопределений.
+export function getBaseExerciseDef(state, exId) {
+  return findBaseExercise(exId, state?.customExercises ?? []);
+}
+
 export function ensureDayData(state, dateKey) {
   if (!state.days[dateKey]) {
     state.days[dateKey] = { exercises: {}, habits: {} };
@@ -107,7 +212,7 @@ export function ensureDayData(state, dateKey) {
   if (!day.exercises) day.exercises = {};
   if (!day.habits) day.habits = {};
 
-  for (const ex of EXERCISES) {
+  for (const ex of getAllExerciseDefs(state)) {
     if (!day.exercises[ex.id]) {
       day.exercises[ex.id] = {
         sets: 0,
@@ -127,9 +232,10 @@ export function ensureDayData(state, dateKey) {
 }
 
 export function getDayExercise(state, dateKey, exId) {
-  const ex = EXERCISES.find((item) => item.id === exId);
   const existing = state.days?.[dateKey]?.exercises?.[exId];
   if (existing) return existing;
+
+  const ex = findExerciseDef(state, exId);
   return {
     sets: 0,
     amount: ex ? ex.defaultAmount : 30,
@@ -138,7 +244,10 @@ export function getDayExercise(state, dateKey, exId) {
 }
 
 export function getDayCompletion(state, dateKey, exerciseList = null) {
-  const list = Array.isArray(exerciseList) && exerciseList.length > 0 ? exerciseList : EXERCISES;
+  const list =
+    Array.isArray(exerciseList) && exerciseList.length > 0
+      ? exerciseList
+      : getHistoryExerciseList(state, dateKey);
   const totalCount = list.length;
   let completedCount = 0;
   let totalSets = 0;
@@ -162,7 +271,7 @@ export function getDayCompletion(state, dateKey, exerciseList = null) {
 
   // Активность считаем по ВСЕМ упражнениям, у которых есть прогресс:
   // иначе переключение профиля «Утро/Вечер» ломало бы стрики и историю.
-  const hasActivity = hasAnyProgress(state, dateKey) || completedCount > 0 || totalSets > 0;
+  const hasActivity = dayHasActivity(state, dateKey) || completedCount > 0 || totalSets > 0;
 
   return {
     completedCount,
@@ -176,11 +285,105 @@ export function getDayCompletion(state, dateKey, exerciseList = null) {
   };
 }
 
-function hasAnyProgress(state, dateKey) {
-  return EXERCISES.some((ex) => {
-    const entry = getDayExercise(state, dateKey, ex.id);
-    return Boolean(entry.done) || (Number(entry.sets) || 0) > 0;
-  });
+// Список для истории/стриков: базовые упражнения + те свои, что уже были в этом дне.
+// Так добавление нового своего упражнения не «портит» прошлые 100%-дни.
+function getHistoryExerciseList(state, dateKey) {
+  const dayEntries = state?.days?.[dateKey]?.exercises ?? {};
+
+  return getAllExerciseDefs(state).filter(
+    (exercise) =>
+      !exercise.isCustom || Object.prototype.hasOwnProperty.call(dayEntries, exercise.id)
+  );
+}
+
+// Есть ли в дне хоть какой-то прогресс. Смотрим сырые записи дня, поэтому
+// удаление своего упражнения не стирает уже наработанную историю и стрик.
+export function dayHasActivity(state, dateKey) {
+  const entries = state?.days?.[dateKey]?.exercises;
+  if (!entries || typeof entries !== 'object') return false;
+
+  return Object.values(entries).some(
+    (entry) => Boolean(entry?.done) || (Number(entry?.sets) || 0) > 0
+  );
+}
+
+// ---------- цели, свои упражнения ----------
+
+// Переопределение цели упражнения. Если значения совпали с заводскими —
+// запись удаляется, чтобы состояние не «пухло» лишними оверрайдами.
+export function setExerciseOverride(state, exId, { targetSets, defaultAmount } = {}) {
+  const exercise = findExerciseDef(state, exId);
+  if (!exercise) return false;
+
+  if (!state.exerciseOverrides) state.exerciseOverrides = {};
+
+  const base = getBaseExerciseDef(state, exId);
+  const next = { ...(state.exerciseOverrides[exId] ?? {}) };
+
+  const sets = toBoundedInt(targetSets, 1, MAX_TARGET_SETS);
+  const amount = toBoundedInt(defaultAmount, 1, MAX_EXERCISE_AMOUNT);
+
+  if (sets !== null) next.targetSets = sets;
+  else delete next.targetSets;
+
+  if (amount !== null) next.defaultAmount = amount;
+  else delete next.defaultAmount;
+
+  const matchesBase =
+    (next.targetSets === undefined || !base || next.targetSets === base.targetSets) &&
+    (next.defaultAmount === undefined || !base || next.defaultAmount === base.defaultAmount);
+
+  if (matchesBase || Object.keys(next).length === 0) {
+    delete state.exerciseOverrides[exId];
+  } else {
+    state.exerciseOverrides[exId] = next;
+  }
+
+  saveState(state);
+  return !matchesBase;
+}
+
+export function resetExerciseOverride(state, exId) {
+  if (!state.exerciseOverrides?.[exId]) return false;
+  delete state.exerciseOverrides[exId];
+  saveState(state);
+  return true;
+}
+
+function createCustomId(state) {
+  const existing = new Set((state.customExercises ?? []).map((exercise) => exercise.id));
+  let id = `custom_${Date.now()}`;
+  let suffix = 1;
+  while (existing.has(id)) {
+    id = `custom_${Date.now()}_${suffix}`;
+    suffix += 1;
+  }
+  return id;
+}
+
+// Добавляет своё упражнение. Схема идентична базовым (id: custom_<timestamp>).
+export function addCustomExercise(state, input = {}) {
+  if (!Array.isArray(state.customExercises)) state.customExercises = [];
+
+  const exercise = buildCustomExercise({ ...input, id: createCustomId(state) });
+  state.customExercises = [...state.customExercises, exercise];
+
+  saveState(state);
+  return exercise;
+}
+
+// Удаляет своё упражнение вместе с его настройками, но НЕ трогает state.days —
+// поэтому прошлая история подходов и стрики остаются на месте.
+export function deleteCustomExercise(state, exId) {
+  const list = Array.isArray(state.customExercises) ? state.customExercises : [];
+  if (!list.some((exercise) => exercise.id === exId)) return false;
+
+  state.customExercises = list.filter((exercise) => exercise.id !== exId);
+  if (state.exerciseOverrides) delete state.exerciseOverrides[exId];
+  if (state.progressionDismissed) delete state.progressionDismissed[exId];
+
+  saveState(state);
+  return true;
 }
 
 export function calculateStreak(state) {
@@ -274,6 +477,10 @@ export function parseImportJson(rawText) {
     version: 1,
     settings: normalizeSettings(parsed?.settings),
     days: parsed.days || {},
-    heights: parsed.heights || {}
+    heights: parsed.heights && typeof parsed.heights === 'object' ? parsed.heights : {},
+    // Старые бэкапы без новых полей получают пустые значения по умолчанию.
+    exerciseOverrides: normalizeExerciseOverrides(parsed?.exerciseOverrides),
+    customExercises: normalizeCustomExercises(parsed?.customExercises),
+    progressionDismissed: normalizeProgressionDismissed(parsed?.progressionDismissed)
   };
 }

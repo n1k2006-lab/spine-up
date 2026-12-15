@@ -179,14 +179,158 @@ export const EXERCISES = [
   }
 ];
 
+// ========================
+// Категории, свои упражнения и переопределённые цели
+// ========================
+
+export const CUSTOM_EXERCISE_IMAGE = 'assets/img/custom-exercise.svg';
+
+// Категории для модалки «Своё упражнение»: label показывается пользователю,
+// categoryType управляет цветом чипа и стилями карточки.
+export const EXERCISE_CATEGORIES = [
+  { categoryType: 'decompression', label: 'Декомпрессия' },
+  { categoryType: 'strength', label: 'Укрепление' },
+  { categoryType: 'relax', label: 'Шея и челюсть' }
+];
+
+// Тип упражнения: время (сек) или повторения.
+export const CUSTOM_EXERCISE_METRICS = [
+  { id: 'time', label: 'Время (сек)', unit: 'сек', amountStep: 5, defaultAmount: 30, defaultTimer: 30 },
+  { id: 'reps', label: 'Повторения', unit: 'повт.', amountStep: 1, defaultAmount: 10, defaultTimer: 30 }
+];
+
+export const MAX_TARGET_SETS = 20;
+export const MAX_EXERCISE_AMOUNT = 600;
+
+function clampInt(value, min, max, fallback) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function pluralSets(count) {
+  const abs = Math.abs(count) % 100;
+  const last = abs % 10;
+  if (abs > 10 && abs < 20) return 'подходов';
+  if (last === 1) return 'подход';
+  if (last >= 2 && last <= 4) return 'подхода';
+  return 'подходов';
+}
+
+// Единый формат цели для карточек, модалки и предложений прогрессии.
+export function formatTargetText(sets, amount, unit) {
+  return `${sets} ${pluralSets(sets)} по ${amount} ${unit}`;
+}
+
+// 'all' — упражнение входит в полный комплекс; morning/evening — профили.
+export function normalizeCustomProfiles(profiles) {
+  const list = Array.isArray(profiles) ? profiles : [];
+  const picked = [...new Set(list.filter((p) => p === 'morning' || p === 'evening'))];
+  return ['all', ...picked];
+}
+
+// Собирает своё упражнение в той же схеме, что и базовые (id custom_<timestamp>).
+export function buildCustomExercise(input = {}) {
+  const metric =
+    CUSTOM_EXERCISE_METRICS.find((item) => item.id === input.metricType) ?? CUSTOM_EXERCISE_METRICS[0];
+  const category =
+    EXERCISE_CATEGORIES.find((item) => item.categoryType === input.categoryType) ?? EXERCISE_CATEGORIES[1];
+
+  const targetSets = clampInt(input.targetSets, 1, MAX_TARGET_SETS, 3);
+  const defaultAmount = clampInt(input.defaultAmount, 1, MAX_EXERCISE_AMOUNT, metric.defaultAmount);
+  const title = String(input.title ?? '').trim().slice(0, 48) || 'Своё упражнение';
+  const tip = String(input.tip ?? '').trim().slice(0, 160);
+
+  return {
+    id: typeof input.id === 'string' && input.id ? input.id : `custom_${Date.now()}`,
+    title,
+    category: category.label,
+    categoryType: category.categoryType,
+    isCustom: true,
+    targetText: formatTargetText(targetSets, defaultAmount, metric.unit),
+    targetSets,
+    defaultAmount,
+    amountStep: metric.amountStep,
+    unit: metric.unit,
+    metricType: metric.id,
+    defaultTimer: metric.defaultTimer,
+    profiles: normalizeCustomProfiles(input.profiles),
+    image: CUSTOM_EXERCISE_IMAGE,
+    steps: [
+      'Займи удобное исходное положение и выровняй дыхание.',
+      `Выполняй по ${defaultAmount} ${metric.unit} в спокойном темпе, без рывков.`,
+      'Следи за ровной спиной и не задерживай дыхание.'
+    ],
+    tip: tip || 'Своё упражнение: двигайся плавно и не работай через боль.'
+  };
+}
+
+// Возвращает копию упражнения с переопределённой целью (подходы / значение за подход).
+export function applyExerciseOverride(exercise, override) {
+  if (!exercise || !override || typeof override !== 'object') return exercise;
+
+  const targetSets = Number(override.targetSets);
+  const defaultAmount = Number(override.defaultAmount);
+  const hasSets = Number.isFinite(targetSets) && targetSets > 0;
+  const hasAmount = Number.isFinite(defaultAmount) && defaultAmount > 0;
+  if (!hasSets && !hasAmount) return exercise;
+
+  const next = {
+    ...exercise,
+    targetSets: hasSets ? clampInt(targetSets, 1, MAX_TARGET_SETS, exercise.targetSets) : exercise.targetSets,
+    defaultAmount: hasAmount
+      ? clampInt(defaultAmount, 1, MAX_EXERCISE_AMOUNT, exercise.defaultAmount)
+      : exercise.defaultAmount,
+    hasCustomTarget: true
+  };
+
+  next.targetText = formatTargetText(next.targetSets, next.defaultAmount, next.unit);
+  return next;
+}
+
+// Базовое определение упражнения без переопределений (для «Сбросить к стандарту»).
+export function findBaseExercise(exId, customExercises = []) {
+  const base = EXERCISES.find((exercise) => exercise.id === exId);
+  if (base) return base;
+  const custom = (Array.isArray(customExercises) ? customExercises : []).find((exercise) => exercise?.id === exId);
+  return custom ? buildCustomExercise(custom) : null;
+}
+
+// Полный список: базовые + свои упражнения, уже с актуальными целями.
+export function getAllExercises({ exerciseOverrides = {}, customExercises = [] } = {}) {
+  const overrides = exerciseOverrides && typeof exerciseOverrides === 'object' ? exerciseOverrides : {};
+
+  const base = EXERCISES.map((exercise) => applyExerciseOverride(exercise, overrides[exercise.id]));
+
+  const custom = (Array.isArray(customExercises) ? customExercises : [])
+    .map((raw) => {
+      if (!raw || typeof raw !== 'object') return null;
+      const exercise = buildCustomExercise(raw);
+      return applyExerciseOverride(exercise, overrides[exercise.id]);
+    })
+    .filter(Boolean);
+
+  return [...base, ...custom];
+}
+
+export function matchesProfile(exercise, profile = 'all', includeExtraBlock = true) {
+  if (!exercise) return false;
+  if (!includeExtraBlock && exercise.isExtraBlock) return false;
+  const profiles = Array.isArray(exercise.profiles) ? exercise.profiles : ['all'];
+  return profiles.includes(profile);
+}
+
 // Возвращает упражнения для выбранного профиля тренировки.
 // profiles: ['all', ...] — 'all' означает, что упражнение входит в полный комплекс.
-export function getActiveExercises({ profile = 'all', includeExtraBlock = true } = {}) {
-  return EXERCISES.filter((exercise) => {
-    if (!includeExtraBlock && exercise.isExtraBlock) return false;
-    const profiles = Array.isArray(exercise.profiles) ? exercise.profiles : ['all'];
-    return profiles.includes(profile);
-  });
+export function getActiveExercises({
+  profile = 'all',
+  includeExtraBlock = true,
+  exerciseOverrides = {},
+  customExercises = []
+} = {}) {
+  return getAllExercises({ exerciseOverrides, customExercises }).filter((exercise) =>
+    matchesProfile(exercise, profile, includeExtraBlock)
+  );
 }
 
 export const DAILY_HABITS = [

@@ -62,9 +62,14 @@
           </div>
         </div>
 
+        <div id="progression-suggestions" class="progression-wrap"></div>
+
         <div class="section-header">
           <h2>Упражнения комплекса</h2>
-          <span class="badge-muted">Нажми «Инфо» для техники</span>
+          <div class="section-actions">
+            <span class="badge-muted">«Инфо» — техника и цель</span>
+            <button class="btn btn-secondary btn-tiny" id="add-custom-btn" type="button">+ Своё</button>
+          </div>
         </div>
         <div class="exercises-list" id="exercises-list"></div>
 
@@ -115,6 +120,35 @@
         </div>
 
         <div class="card" id="height-diff-summary"></div>
+
+        <div class="card height-chart-card">
+          <div class="chart-head">
+            <div>
+              <h2 class="card-title chart-title">Динамика роста</h2>
+              <p class="chart-caption">Утро и вечер: видно дневную просадку позвоночника</p>
+            </div>
+            <div class="chart-range-switch" id="chart-range-switch" role="group" aria-label="Период графика">
+              <button class="seg-btn" type="button" data-chart-range="14">14 дн.</button>
+              <button class="seg-btn" type="button" data-chart-range="30">30 дн.</button>
+              <button class="seg-btn" type="button" data-chart-range="all">Все</button>
+            </div>
+          </div>
+
+          <div class="chart-legend">
+            <span class="legend-item"><i class="legend-dot morning"></i>Утро</span>
+            <span class="legend-item"><i class="legend-dot evening"></i>Вечер</span>
+            <span class="legend-item legend-diff" id="height-chart-diff">Средняя просадка: —</span>
+          </div>
+
+          <div class="chart-wrap">
+            <canvas id="height-chart" class="height-chart" aria-label="График утреннего и вечернего роста" role="img"></canvas>
+            <div class="chart-empty hidden" id="height-chart-empty">
+              <div class="chart-empty-ico" aria-hidden="true">📈</div>
+              <p>График появится после двух дней замеров.</p>
+              <p class="chart-empty-hint">Замерь рост утром после сна и вечером после комплекса — здесь появится динамика.</p>
+            </div>
+          </div>
+        </div>
 
         <div class="section-header">
           <h2>Журнал замеров</h2>
@@ -223,6 +257,28 @@
       <p class="modal-target" id="modal-target"></p>
       <ol class="modal-steps" id="modal-steps"></ol>
       <div class="modal-tip" id="modal-tip"></div>
+
+      <div class="goal-editor" id="goal-editor">
+        <div class="goal-editor-head">
+          <span class="goal-editor-title">Быстрая настройка цели</span>
+          <span class="goal-editor-hint" id="goal-editor-hint"></span>
+        </div>
+        <div class="input-row">
+          <label class="field">
+            <span>Подходы</span>
+            <input type="number" id="goal-sets" min="1" max="20" step="1" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span id="goal-amount-label">Секунды за подход</span>
+            <input type="number" id="goal-amount" min="1" max="600" step="1" inputmode="numeric" />
+          </label>
+        </div>
+        <div class="goal-editor-actions">
+          <button class="btn btn-primary" type="button" id="goal-save-btn">Сохранить цель</button>
+          <button class="btn btn-secondary" type="button" id="goal-reset-btn">Сбросить к стандарту</button>
+        </div>
+        <button class="btn btn-danger hidden" type="button" id="goal-delete-btn">Удалить упражнение</button>
+      </div>
     </div>
   </div>
 
@@ -259,6 +315,70 @@
       <button class="btn btn-success full-width" id="timer-log-btn" type="button">
         + Засчитать подход в чек-лист
       </button>
+    </div>
+  </div>
+
+  <!-- Модалка: своё упражнение -->
+  <div class="modal-backdrop hidden" id="custom-modal" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <span class="category-chip">Своё упражнение</span>
+          <h3>Новое упражнение</h3>
+        </div>
+        <button class="icon-btn" id="custom-cancel" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
+      <form id="custom-exercise-form" class="custom-form">
+        <label class="field">
+          <span>Название</span>
+          <input type="text" id="custom-title" maxlength="48" required placeholder="Например, наклон к стене" />
+        </label>
+
+        <div class="input-row">
+          <label class="field">
+            <span>Категория</span>
+            <select class="select-input" id="custom-category">
+              <option value="decompression">Декомпрессия</option>
+              <option value="strength" selected>Укрепление</option>
+              <option value="relax">Шея и челюсть</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Тип</span>
+            <select class="select-input" id="custom-metric">
+              <option value="time" selected>Время (сек)</option>
+              <option value="reps">Повторения</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="input-row">
+          <label class="field">
+            <span>Целевые подходы</span>
+            <input type="number" id="custom-sets" min="1" max="20" step="1" value="3" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span id="custom-amount-label">Секунды за подход</span>
+            <input type="number" id="custom-amount" min="1" max="600" step="1" value="30" inputmode="numeric" />
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Профили</span>
+          <div class="chip-check-row">
+            <label class="chip-check"><input type="checkbox" id="custom-morning" checked /><span>Утро</span></label>
+            <label class="chip-check"><input type="checkbox" id="custom-evening" checked /><span>Вечер</span></label>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Короткий совет (необязательно)</span>
+          <input type="text" id="custom-tip" maxlength="140" placeholder="Например: держи спину ровно, дыши спокойно" />
+        </label>
+
+        <button class="btn btn-primary full-width" type="submit">Добавить упражнение</button>
+      </form>
     </div>
   </div>
 

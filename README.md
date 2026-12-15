@@ -5,10 +5,13 @@
 ## Возможности
 - Ежедневный чек-лист из 6 упражнений (декомпрессия + укрепление спины и кора) с подсчётом подходов, секунд и повторений.
 - Карточки техники с иллюстрациями и советами.
+- **Свои упражнения** (`+ Своё`): название, категория, тип «время / повторения», целевые подходы, профили «Утро / Вечер» и совет.
+- **Редактор целей**: у любого упражнения (встроенного или своего) можно поменять число подходов и значение за подход прямо в модалке «Инфо».
+- **Мягкая автопрогрессия**: если упражнение закрыто 3 тренировочных дня подряд, приложение ненавязчиво предлагает поднять цель на +5 сек / +2 повт.
 - Встроенный таймер подхода со звуковым сигналом (Web Audio API) и вибрацией + кнопка быстрого зачёта подхода.
 - Трекер бытовых привычек для осанки.
 - История активности за 30 дней и счётчик серии дней подряд (streak).
-- Журнал замеров роста (утро / вечер) с расчётом дневной просадки.
+- Журнал замеров роста (утро / вечер) с расчётом дневной просадки и **графиком динамики на `<canvas>`** (периоды 14 / 30 дней / всё время).
 - Полная офлайн-работа (Service Worker + PWA Manifest) и бэкап/восстановление данных в JSON.
 
 ## Структура проекта
@@ -31,21 +34,25 @@ spine-up/
 │   │   ├── wall-angels.jpg    # «Ангелы у стены»
 │   │   ├── plank.jpg          # Планка
 │   │   ├── chin-tucks.svg     # Втягивание подбородка (доп-блок)
-│   │   └── jaw-relax.svg      # Расслабление челюсти (доп-блок)
+│   │   ├── jaw-relax.svg      # Расслабление челюсти (доп-блок)
+│   │   └── custom-exercise.svg # Иконка своих упражнений
 │   └── icons/
 │       ├── icon-192.png       # PWA-иконка (скруглённая)
 │       └── icon-512.png       # PWA-иконка (full-bleed, maskable)
 ├── css/
 │   └── styles.css
 ├── js/
-│   ├── exercises.js           # данные упражнений и привычек
-│   ├── storage.js             # localStorage, стрики, замеры, бэкап
+│   ├── exercises.js           # данные упражнений, категории и эффективные цели
+│   ├── storage.js             # localStorage, стрики, замеры, свои упражнения, бэкап
+│   ├── progression.js         # мягкая автопрогрессия (+5 сек / +2 повт., snooze 3 дня)
+│   ├── chart.js               # график роста на <canvas> (DPR, заливка, сетка 0.5 см)
 │   ├── timer.js               # таймер подхода (звук + вибрация + wake lock)
 │   ├── workout.js             # авто-тренировка: очередь подходов и фазы PREP/WORK/REST/DONE
 │   ├── native.js              # обёртки над плагинами Capacitor (status bar, haptics, back, wake lock)
 │   └── app.js                 # вся логика интерфейса
 ├── scripts/
 │   ├── build-dist.mjs         # копирует веб-файлы в dist/ для Capacitor
+│   ├── test-core.mjs          # рантайм-тесты ядра в Node (npm test)
 │   ├── generate-android-icons.mjs # launcher-иконки mipmap-* (без зависимостей)
 │   └── make-icons.ps1         # перегенерация PNG-иконок PWA (System.Drawing)
 └── .github/
@@ -160,9 +167,30 @@ PREP (settings.prepSeconds, по умолчанию 5с) → WORK → REST (sett
 
 Новые настройки (вкладка «Данные»): тумблер доп-блока, подготовка `3/5/10 сек`, отдых `15/25/30/45 сек`. Старый `localStorage` без этих полей загружается с дефолтами (`all`, `true`, `5`, `25`) — миграция не нужна.
 
+### Цели, свои упражнения и автопрогрессия
+
+**Единый селектор** — `getEffectiveExerciseList(state)` в `js/storage.js`. Он собирает базовые и свои упражнения, применяет `exerciseOverrides` и фильтрует по `settings.profile` + `settings.includeExtraBlock`. Именно его используют вкладка «Сегодня», таймер, расчёт прогресса дня и очередь `buildWorkoutItems()`.
+
+**Цели.** В модалке «Инфо» есть блок «Быстрая настройка цели»: подходы + сек/повт., кнопки «Сохранить цель» и «Сбросить к стандарту». Переопределение хранится в `state.exerciseOverrides[exId] = { targetSets, defaultAmount }`; если значения совпали с заводскими, запись удаляется.
+
+**Свои упражнения.** Кнопка `+ Своё` над списком открывает модалку: название, категория (`decompression` / `strength` / `relax`), тип (`time` / `reps`), целевые подходы, значение за подход, профили «Утро / Вечер» и короткий совет. Упражнение получает `id: 'custom_<timestamp>'`, `isCustom: true` и картинку `assets/img/custom-exercise.svg`, поэтому карточка, модалка, таймер и авто-тренировка работают с ним без спецкейсов. Для своих упражнений в модалке есть «Удалить упражнение» с подтверждением: `state.customExercises` и его настройки удаляются, а `state.days` не трогается — прошлая история и стрики остаются.
+
+**Мягкая автопрогрессия** (`js/progression.js`, чистая функция `getProgressionSuggestions`):
+- упражнение закрыто (`done === true` и `sets >= targetSets`) в 3 последних активных тренировочных днях подряд;
+- предложение не принимали и не откладывали последние 3 дня (`state.progressionDismissed[exId]`);
+- не достигнут потолок: `180 сек` для `time`, `50 повт.` для `reps`.
+
+На вкладке «Сегодня» над списком появляется максимум 1–2 компактные карточки: «🔥 «Планка» закрыто 3 дня подряд — поднять цель с 45 до 50 сек?».
+- **«Поднять»** пишет `defaultAmount` в `exerciseOverrides` и обновляет значение на сегодня, если подходов ещё нет;
+- **«Позже»** записывает дату в `progressionDismissed` и скрывает предложение на 3 дня.
+
+### График роста
+
+`js/chart.js` рисует на `<canvas>` две линии — **утро** (`#38bdf8`) и **вечер** (`#10b981`) — с полупрозрачной заливкой между ними, точками замеров, сеткой с подписями в см (шаг 0.5 см) и датами по оси X. Переключатель периода — `14 дн.` / `30 дн.` / `Все`. Отрисовка учитывает `window.devicePixelRatio`, а при `resize` окна и при открытии вкладки график перерисовывается (`renderHeightChart()`); пока замеров меньше двух дней, вместо графика показывается заглушка с подсказкой.
+
 ## Контекст для доработки в DeepSeek / Cline
 
-**Стек:** Vanilla ES Modules (`index.html`, `css/styles.css`, `js/exercises.js`, `js/storage.js`, `js/timer.js`, `js/app.js`), PWA (`manifest.json`, `sw.js`), обёртка для Android через Capacitor 9 (`package.json`, `capacitor.config.json`, `scripts/build-dist.mjs`). Без сборщиков и фреймворков во фронтенде.
+**Стек:** Vanilla ES Modules (`index.html`, `css/styles.css`, `js/exercises.js`, `js/storage.js`, `js/progression.js`, `js/chart.js`, `js/timer.js`, `js/workout.js`, `js/app.js`), PWA (`manifest.json`, `sw.js`), обёртка для Android через Capacitor 9 (`package.json`, `capacitor.config.json`, `scripts/build-dist.mjs`). Без сборщиков и фреймворков во фронтенде.
 
 **Хранилище:** `localStorage` под ключом `spineup_data_v1`.
 
@@ -170,7 +198,7 @@ PREP (settings.prepSeconds, по умолчанию 5с) → WORK → REST (sett
 ```js
 state = {
   version: 1,
-  settings: { sound: true, vibrate: true },
+  settings: { sound, vibrate, profile, includeExtraBlock, prepSeconds, restSeconds },
   days: {
     'YYYY-MM-DD': {
       exercises: { [exId]: { sets, amount, done } },
@@ -179,17 +207,25 @@ state = {
   },
   heights: {
     'YYYY-MM-DD': { morning, evening, note, updatedAt }
-  }
+  },
+  exerciseOverrides: { [exId]: { targetSets, defaultAmount } }, // свои цели
+  customExercises: [ { id: 'custom_<timestamp>', isCustom: true, ...полная схема упражнения } ],
+  progressionDismissed: { [exId]: 'YYYY-MM-DD' }              // когда предложение приняли/отложили
 }
 ```
 
 **Публичный API модулей (на что можно опираться при доработках):**
-- `exercises.js` → `EXERCISES[]` (`id`, `title`, `category`, `categoryType`, `targetText`, `targetSets`, `defaultAmount`, `amountStep`, `unit`, `metricType: 'time' | 'reps'`, `defaultTimer`, `image`, `steps[]`, `tip`), `DAILY_HABITS[]`.
-- `storage.js` → `getTodayKey`, `formatDateKey`, `parseDateKey`, `shiftDateKey`, `formatDateRu`, `formatShortDate`, `loadState`, `saveState`, `ensureDayData`, `getDayExercise`, `getDayCompletion`, `calculateStreak`, `getLast30DaysStats`, `saveHeightEntry`, `deleteHeightEntry`, `resetDay`, `clearAllData`, `exportBackupJson`, `parseImportJson`.
+- `exercises.js` → `EXERCISES[]` (`id`, `title`, `category`, `categoryType`, `targetText`, `targetSets`, `defaultAmount`, `amountStep`, `unit`, `metricType: 'time' | 'reps'`, `defaultTimer`, `image`, `steps[]`, `tip`), `DAILY_HABITS[]`, `EXERCISE_CATEGORIES`, `CUSTOM_EXERCISE_METRICS`, `buildCustomExercise`, `applyExerciseOverride`, `getAllExercises({ exerciseOverrides, customExercises })`, `getActiveExercises({ profile, includeExtraBlock, exerciseOverrides, customExercises })`, `formatTargetText`.
+- `storage.js` → `getTodayKey`, `formatDateKey`, `parseDateKey`, `shiftDateKey`, `formatDateRu`, `formatShortDate`, `loadState`, `saveState`, `ensureDayData`, `getDayExercise`, `getDayCompletion`, `dayHasActivity`, `calculateStreak`, `getLast30DaysStats`, `getAllExerciseDefs`, `getEffectiveExerciseList`, `findExerciseDef`, `getBaseExerciseDef`, `setExerciseOverride`, `resetExerciseOverride`, `addCustomExercise`, `deleteCustomExercise`, `normalizeExerciseOverrides`, `normalizeCustomExercises`, `normalizeProgressionDismissed`, `saveHeightEntry`, `deleteHeightEntry`, `resetDay`, `clearAllData`, `exportBackupJson`, `parseImportJson`.
+- `progression.js` → `getProgressionSuggestions(state, list, { todayKey, limit })`, `applyProgressionSuggestion`, `dismissProgressionSuggestion`, `isProgressionSnoozed`, `getRecentTrainingDays`, `PROGRESSION_RULES`.
+- `chart.js` → `buildHeightSeries(heights, { rangeDays })`, `drawHeightChart(canvas, series)`, `HEIGHT_CHART_RANGES`, `formatShortHeightDate`.
 - `timer.js` → `class WorkoutTimer { setDuration, start, pause, toggle, reset, stop, totalSeconds, running }`, `formatSeconds`.
+- `workout.js` → `buildWorkoutItems(state, dateKey, exerciseList)`, `class WorkoutSession`, `WORKOUT_PHASES`.
 
 **Правила, которые важно не сломать:**
 - Любое изменение слоя данных должно проходить через `ensureDayData` → объект дня, иначе `getDayCompletion` не увидит запись.
 - Новая дата = `shiftDateKey`/`formatDateKey` (локальное время, без `toISOString()` — иначе сдвиг дня в часовых поясах).
 - Картинки упражнений подключаются относительным путём `assets/img/<file>.jpg`; при отсутствии файла в модалке показывается fallback.
-- При изменении HTML/CSS/JS поднимай `CACHE_NAME` в `sw.js` (например, `spineup-v2`), иначе у пользователей останется старая версия из кэша.
+- Список упражнений берётся только через `getEffectiveExerciseList(state)` / `findExerciseDef(state, id)`, иначе переопределённые цели и свои упражнения не попадут в UI и авто-тренировку.
+- При изменении HTML/CSS/JS поднимай `CACHE_NAME` в `sw.js` (сейчас `spineup-v5`) и добавляй новые файлы в `STATIC_ASSETS`, иначе у пользователей останется старая версия из кэша.
+- Проверки: `npm test` (рантайм-тесты ядра, включая старый JSON-бэкап, цели, свои упражнения и автопрогрессию), `node --check js/*.js`, `npm run build:web`.

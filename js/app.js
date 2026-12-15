@@ -1,4 +1,4 @@
-import { EXERCISES, DAILY_HABITS, getActiveExercises } from './exercises.js';
+import { DAILY_HABITS, EXERCISE_CATEGORIES, CUSTOM_EXERCISE_METRICS } from './exercises.js';
 import {
   getTodayKey,
   shiftDateKey,
@@ -9,6 +9,13 @@ import {
   ensureDayData,
   getDayExercise,
   getDayCompletion,
+  getEffectiveExerciseList,
+  findExerciseDef,
+  getBaseExerciseDef,
+  setExerciseOverride,
+  resetExerciseOverride,
+  addCustomExercise,
+  deleteCustomExercise,
   calculateStreak,
   getLast30DaysStats,
   saveHeightEntry,
@@ -18,6 +25,8 @@ import {
   exportBackupJson,
   parseImportJson
 } from './storage.js';
+import { getProgressionSuggestions, applyProgressionSuggestion, dismissProgressionSuggestion } from './progression.js';
+import { HEIGHT_CHART_RANGES, buildHeightSeries, drawHeightChart } from './chart.js';
 import { WorkoutTimer, formatSeconds } from './timer.js';
 import { buildWorkoutItems, WorkoutSession, WORKOUT_PHASES } from './workout.js';
 import { hapticImpact, initStatusBar, setupBackButton, exitApp } from './native.js';
@@ -31,6 +40,8 @@ let state = loadState();
 let selectedDate = getTodayKey();
 let activeTab = 'today';
 let activeTimerExerciseId = null;
+let activeModalExerciseId = null;
+let heightChartRange = '14'; // id из HEIGHT_CHART_RANGES: '14' | '30' | 'all'
 let lastHeightFormDate = null;
 let toastTimer = null;
 let workout = null;
@@ -50,6 +61,8 @@ const els = {
   dailyVolumeText: document.getElementById('daily-volume-text'),
   exercisesList: document.getElementById('exercises-list'),
   habitsList: document.getElementById('habits-list'),
+  progressionSuggestions: document.getElementById('progression-suggestions'),
+  addCustomBtn: document.getElementById('add-custom-btn'),
 
   startWorkoutBtn: document.getElementById('start-workout-btn'),
   profileSwitch: document.getElementById('profile-switch'),
@@ -70,6 +83,10 @@ const els = {
   heightNote: document.getElementById('height-note'),
   heightDiffSummary: document.getElementById('height-diff-summary'),
   heightLogList: document.getElementById('height-log-list'),
+  heightChart: document.getElementById('height-chart'),
+  heightChartEmpty: document.getElementById('height-chart-empty'),
+  heightChartDiff: document.getElementById('height-chart-diff'),
+  chartRangeSwitch: document.getElementById('chart-range-switch'),
 
   toggleSound: document.getElementById('toggle-sound'),
   toggleVibrate: document.getElementById('toggle-vibrate'),
@@ -90,6 +107,26 @@ const els = {
   modalTarget: document.getElementById('modal-target'),
   modalSteps: document.getElementById('modal-steps'),
   modalTip: document.getElementById('modal-tip'),
+  goalSets: document.getElementById('goal-sets'),
+  goalAmount: document.getElementById('goal-amount'),
+  goalAmountLabel: document.getElementById('goal-amount-label'),
+  goalEditorHint: document.getElementById('goal-editor-hint'),
+  goalSaveBtn: document.getElementById('goal-save-btn'),
+  goalResetBtn: document.getElementById('goal-reset-btn'),
+  goalDeleteBtn: document.getElementById('goal-delete-btn'),
+
+  customModal: document.getElementById('custom-modal'),
+  customForm: document.getElementById('custom-exercise-form'),
+  customCancel: document.getElementById('custom-cancel'),
+  customTitle: document.getElementById('custom-title'),
+  customCategory: document.getElementById('custom-category'),
+  customMetric: document.getElementById('custom-metric'),
+  customSets: document.getElementById('custom-sets'),
+  customAmount: document.getElementById('custom-amount'),
+  customAmountLabel: document.getElementById('custom-amount-label'),
+  customMorning: document.getElementById('custom-morning'),
+  customEvening: document.getElementById('custom-evening'),
+  customTip: document.getElementById('custom-tip'),
 
   timerModal: document.getElementById('timer-modal'),
   timerExerciseName: document.getElementById('timer-exercise-name'),
@@ -157,10 +194,18 @@ function registerServiceWorker() {
 // ========================
 
 function activeExerciseList() {
-  return getActiveExercises({
-    profile: state.settings.profile,
-    includeExtraBlock: state.settings.includeExtraBlock
-  });
+  return getEffectiveExerciseList(state);
+}
+
+// Актуальное (эффективное) определение упражнения: базовое или своё,
+// уже с учётом exerciseOverrides.
+function findExercise(exId) {
+  return findExerciseDef(state, exId);
+}
+
+function chartRangeDays() {
+  const range = HEIGHT_CHART_RANGES.find((item) => item.id === heightChartRange);
+  return range ? range.days : 0;
 }
 
 function chipClassFor(categoryType) {
@@ -205,6 +250,8 @@ function renderTodayTab() {
   els.dailyVolumeText.textContent =
     `Подходов: ${stats.totalSets} • Время: ${stats.totalSeconds} сек • Повторений: ${stats.totalReps}`;
 
+  renderProgressionCard(list);
+
   // Карточки упражнений
   els.exercisesList.innerHTML = list.map((ex) => {
     const entry = getDayExercise(state, selectedDate, ex.id);
@@ -223,7 +270,10 @@ function renderTodayTab() {
           <div class="ex-info">
             <span class="${chipClass}">${escapeHtml(ex.category)}</span>
             <div class="ex-title-row">
-              <h3 class="ex-title">${escapeHtml(ex.title)}</h3>
+              <div class="ex-title-main">
+                <h3 class="ex-title">${escapeHtml(ex.title)}</h3>
+                ${ex.isCustom ? '<span class="custom-flag">своё</span>' : ''}
+              </div>
               <button
                 class="check-toggle"
                 type="button"
@@ -273,6 +323,79 @@ function renderTodayTab() {
       </label>
     `;
   }).join('');
+}
+
+// ========================
+// Мягкая прогрессия: компактная карточка над списком упражнений
+// ========================
+
+function renderProgressionCard(list = activeExerciseList()) {
+  if (!els.progressionSuggestions) return;
+
+  // Подсказки актуальны только для сегодняшнего дня.
+  if (selectedDate !== getTodayKey()) {
+    els.progressionSuggestions.innerHTML = '';
+    return;
+  }
+
+  const suggestions = getProgressionSuggestions(state, list, { limit: 2 });
+  if (suggestions.length === 0) {
+    els.progressionSuggestions.innerHTML = '';
+    return;
+  }
+
+  const items = suggestions
+    .map(
+      (suggestion) => `
+        <div class="progression-item">
+          <div class="progression-text">
+            🔥 «${escapeHtml(suggestion.title)}» закрыто ${suggestion.days} дня подряд —
+            поднять цель с ${suggestion.currentAmount} до ${suggestion.nextAmount} ${escapeHtml(suggestion.unit)}?
+          </div>
+          <div class="progression-actions">
+            <button class="btn btn-primary" type="button" data-progression-action="accept" data-ex-id="${suggestion.exerciseId}">Поднять</button>
+            <button class="btn btn-secondary" type="button" data-progression-action="dismiss" data-ex-id="${suggestion.exerciseId}">Позже</button>
+          </div>
+        </div>
+      `
+    )
+    .join('');
+
+  els.progressionSuggestions.innerHTML = `
+    <div class="card progression-card">
+      <div class="progression-title">Мягкая прогрессия нагрузки</div>
+      ${items}
+    </div>
+  `;
+}
+
+// ========================
+// График динамики роста
+// ========================
+
+function renderHeightChart() {
+  if (!els.heightChart) return;
+
+  const series = buildHeightSeries(state.heights, { rangeDays: chartRangeDays() });
+
+  els.chartRangeSwitch?.querySelectorAll('[data-chart-range]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.chartRange === heightChartRange);
+  });
+
+  if (els.heightChartDiff) {
+    els.heightChartDiff.textContent =
+      series.averageDiff === null
+        ? 'Средняя просадка: —'
+        : `Средняя просадка: ${series.averageDiff.toFixed(1)} см`;
+  }
+
+  const enough = series.hasEnoughData;
+  els.heightChart.classList.toggle('hidden', !enough);
+  els.heightChartEmpty?.classList.toggle('hidden', enough);
+
+  // Внутри скрытой вкладки canvas имеет нулевую ширину — рисуем только на активной.
+  if (!enough || activeTab !== 'height') return;
+  drawHeightChart(els.heightChart, series);
 }
 
 function renderHistoryTab() {
@@ -330,6 +453,7 @@ function renderHeightTab(forceFormFill = false) {
       </p>
     `;
     els.heightLogList.innerHTML = '';
+    renderHeightChart();
     return;
   }
 
@@ -388,6 +512,8 @@ function renderHeightTab(forceFormFill = false) {
       </div>
     `;
   }).join('');
+
+  renderHeightChart();
 }
 
 
@@ -404,9 +530,10 @@ function renderSettingsTab() {
 // ========================
 
 function openExerciseModal(exId) {
-  const ex = EXERCISES.find((item) => item.id === exId);
+  const ex = findExercise(exId);
   if (!ex) return;
 
+  activeModalExerciseId = ex.id;
   els.modalBadge.textContent = ex.category;
   els.modalBadge.className = chipClassFor(ex.categoryType);
   els.modalTitle.textContent = ex.title;
@@ -423,15 +550,165 @@ function openExerciseModal(exId) {
     els.modalImgFallback.classList.remove('hidden');
   };
 
+  renderGoalEditor(ex);
   els.exerciseModal.classList.remove('hidden');
 }
 
 function closeExerciseModal() {
   els.exerciseModal.classList.add('hidden');
+  activeModalExerciseId = null;
+}
+
+// Быстрая настройка цели в модалке «Инфо».
+function renderGoalEditor(ex) {
+  if (!ex) return;
+
+  const base = getBaseExerciseDef(state, ex.id);
+  const isCustom = Boolean(ex.isCustom);
+  const unitLabel = ex.metricType === 'time' ? 'Секунды за подход' : 'Повторения за подход';
+
+  els.goalSets.value = String(ex.targetSets);
+  els.goalAmount.value = String(ex.defaultAmount);
+  els.goalAmountLabel.textContent = unitLabel;
+
+  const baseHint = base ? `Стандарт: ${base.targetSets} × ${base.defaultAmount} ${base.unit}` : '';
+  els.goalEditorHint.textContent = ex.hasCustomTarget
+    ? `Своя цель · ${baseHint}`
+    : isCustom
+      ? 'Своё упражнение — цель можно менять в любой момент.'
+      : baseHint;
+
+  els.goalResetBtn.classList.toggle('hidden', !ex.hasCustomTarget);
+  els.goalDeleteBtn.classList.toggle('hidden', !isCustom);
+}
+
+// «Значение на сегодня» подтягиваем только если подходов ещё нет.
+function syncTodayAmountIfUntouched(exId, amount) {
+  if (selectedDate !== getTodayKey()) return;
+
+  const day = ensureDayData(state, selectedDate);
+  const entry = day.exercises[exId];
+  if (!entry || entry.done || (Number(entry.sets) || 0) > 0) return;
+
+  const next = Math.min(600, Math.max(1, Math.round(Number(amount) || 0)));
+  if (!next) return;
+
+  entry.amount = next;
+  saveState(state);
+}
+
+function saveGoalFromModal() {
+  const ex = activeModalExerciseId ? findExercise(activeModalExerciseId) : null;
+  if (!ex) return;
+
+  const targetSets = Number(els.goalSets.value);
+  const defaultAmount = Number(els.goalAmount.value);
+
+  if (!Number.isFinite(targetSets) || targetSets < 1 || !Number.isFinite(defaultAmount) || defaultAmount < 1) {
+    showToast('Укажи подходы и значение за подход');
+    return;
+  }
+
+  setExerciseOverride(state, ex.id, { targetSets, defaultAmount });
+  syncTodayAmountIfUntouched(ex.id, defaultAmount);
+
+  renderAll();
+  renderGoalEditor(findExercise(ex.id));
+  showToast('Цель обновлена');
+}
+
+function resetGoalFromModal() {
+  const ex = activeModalExerciseId ? findExercise(activeModalExerciseId) : null;
+  if (!ex) return;
+
+  resetExerciseOverride(state, ex.id);
+  renderAll();
+  renderGoalEditor(findExercise(ex.id));
+  showToast('Цель сброшена к стандарту');
+}
+
+function deleteCustomFromModal() {
+  const ex = activeModalExerciseId ? findExercise(activeModalExerciseId) : null;
+  if (!ex || !ex.isCustom) return;
+
+  if (!confirm(`Удалить «${ex.title}»? Прошлая история тренировок сохранится.`)) return;
+
+  deleteCustomExercise(state, ex.id);
+  closeExerciseModal();
+  renderAll();
+  showToast('Упражнение удалено');
+}
+
+function openCustomModal() {
+  els.customForm.reset();
+  els.customSets.value = '3';
+  els.customAmount.value = String(CUSTOM_EXERCISE_METRICS[0].defaultAmount);
+  els.customMorning.checked = true;
+  els.customEvening.checked = true;
+  els.customCategory.value = EXERCISE_CATEGORIES[1].categoryType;
+  els.customMetric.value = CUSTOM_EXERCISE_METRICS[0].id;
+  updateCustomAmountLabel();
+
+  els.customModal.classList.remove('hidden');
+  setTimeout(() => els.customTitle.focus(), 50);
+}
+
+function closeCustomModal() {
+  els.customModal.classList.add('hidden');
+}
+
+function updateCustomAmountLabel({ resetAmount = false } = {}) {
+  const metric =
+    CUSTOM_EXERCISE_METRICS.find((item) => item.id === els.customMetric.value) ?? CUSTOM_EXERCISE_METRICS[0];
+  els.customAmountLabel.textContent = metric.id === 'time' ? 'Секунды за подход' : 'Повторения за подход';
+  if (resetAmount) els.customAmount.value = String(metric.defaultAmount);
+}
+
+function submitCustomExercise(event) {
+  event.preventDefault();
+
+  const title = els.customTitle.value.trim();
+  if (!title) {
+    showToast('Введи название упражнения');
+    return;
+  }
+
+  const targetSets = Number(els.customSets.value);
+  const defaultAmount = Number(els.customAmount.value);
+  if (!Number.isFinite(targetSets) || targetSets < 1 || !Number.isFinite(defaultAmount) || defaultAmount < 1) {
+    showToast('Проверь подходы и значение за подход');
+    return;
+  }
+
+  const profiles = [];
+  if (els.customMorning.checked) profiles.push('morning');
+  if (els.customEvening.checked) profiles.push('evening');
+  if (profiles.length === 0) {
+    showToast('Выбери хотя бы один профиль: Утро или Вечер');
+    return;
+  }
+
+  const metricId = els.customMetric.value === 'reps' ? 'reps' : 'time';
+  const exercise = addCustomExercise(state, {
+    title,
+    categoryType: els.customCategory.value,
+    metricType: metricId,
+    targetSets,
+    defaultAmount,
+    profiles,
+    tip: els.customTip.value
+  });
+
+  ensureDayData(state, selectedDate);
+  saveState(state);
+
+  closeCustomModal();
+  renderAll();
+  showToast(`Добавлено: ${exercise.title}`);
 }
 
 function openTimerModal(exId) {
-  const ex = EXERCISES.find((item) => item.id === exId);
+  const ex = findExercise(exId);
   if (!ex) return;
 
   activeTimerExerciseId = ex.id;
@@ -518,6 +795,25 @@ function closeWorkout() {
   renderAll();
 }
 
+// «Повторить сессию» с экрана DONE: сбрасываем подходы активного профиля
+// и стартуем комплекс заново без дополнительного подтверждения.
+function restartWorkout() {
+  if (workout) workout.cancel();
+  workout = null;
+
+  const list = activeExerciseList();
+  const day = ensureDayData(state, selectedDate);
+  for (const ex of list) {
+    const entry = day.exercises[ex.id];
+    if (!entry) continue;
+    entry.sets = 0;
+    entry.done = false;
+  }
+  saveState(state);
+
+  startWorkout();
+}
+
 function workoutControlsHtml(view) {
   return `
     <div class="workout-actions">
@@ -548,7 +844,10 @@ function workoutDoneHtml(view) {
           <div class="stat-lbl">Повторений</div>
         </div>
       </div>
-      <button class="btn btn-primary full-width" type="button" data-workout-action="finish">Завершить</button>
+      <div class="workout-actions">
+        <button class="btn btn-secondary" type="button" data-workout-action="repeat">Повторить сессию</button>
+        <button class="btn btn-primary" type="button" data-workout-action="finish">Завершить</button>
+      </div>
     </div>
   `;
 }
@@ -677,6 +976,11 @@ function switchTab(tabName) {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
   els.dateBar.classList.toggle('hidden', tabName === 'history' || tabName === 'settings');
+
+  // Canvas внутри display:none имеет нулевой размер — перерисовываем после показа вкладки.
+  if (tabName === 'height') {
+    requestAnimationFrame(() => renderHeightChart());
+  }
 }
 
 function isModalOpen(element) {
@@ -701,6 +1005,11 @@ function handleAndroidBack() {
     }
 
     closeWorkout();
+    return;
+  }
+
+  if (isModalOpen(els.customModal)) {
+    closeCustomModal();
     return;
   }
 
@@ -755,7 +1064,7 @@ function bindEvents() {
 
     const exId = card.dataset.exId;
     const action = actionEl.dataset.action;
-    const ex = EXERCISES.find((item) => item.id === exId);
+    const ex = findExercise(exId);
     if (!ex) return;
 
     if (action === 'info') {
@@ -804,6 +1113,62 @@ function bindEvents() {
     day.habits[checkbox.dataset.habitId] = checkbox.checked;
     saveState(state);
     renderTodayTab();
+  });
+
+  // Мягкая прогрессия: «Поднять» / «Позже»
+  els.progressionSuggestions.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-progression-action]');
+    if (!btn) return;
+
+    const exId = btn.dataset.exId;
+    const action = btn.dataset.progressionAction;
+    const list = activeExerciseList();
+    const suggestion = getProgressionSuggestions(state, list, { limit: 2 }).find(
+      (item) => item.exerciseId === exId
+    );
+
+    if (!suggestion) {
+      renderTodayTab();
+      return;
+    }
+
+    if (action === 'accept') {
+      applyProgressionSuggestion(state, suggestion);
+      syncTodayAmountIfUntouched(exId, suggestion.nextAmount);
+      hapticImpact('LIGHT', { enabled: state.settings.vibrate });
+      showToast(`Цель: ${suggestion.currentAmount} → ${suggestion.nextAmount} ${suggestion.unit}`);
+    } else {
+      dismissProgressionSuggestion(state, exId);
+      showToast('Предложение отложено на 3 дня');
+    }
+
+    renderAll();
+  });
+
+  // Своё упражнение
+  els.addCustomBtn.addEventListener('click', openCustomModal);
+  els.customCancel.addEventListener('click', closeCustomModal);
+  els.customModal.addEventListener('click', (e) => {
+    if (e.target === els.customModal) closeCustomModal();
+  });
+  els.customMetric.addEventListener('change', () => updateCustomAmountLabel({ resetAmount: true }));
+  els.customForm.addEventListener('submit', submitCustomExercise);
+
+  // Быстрая настройка цели в модалке «Инфо»
+  els.goalSaveBtn.addEventListener('click', saveGoalFromModal);
+  els.goalResetBtn.addEventListener('click', resetGoalFromModal);
+  els.goalDeleteBtn.addEventListener('click', deleteCustomFromModal);
+
+  // Период графика роста
+  els.chartRangeSwitch.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-chart-range]');
+    if (!btn) return;
+    heightChartRange = btn.dataset.chartRange;
+    renderHeightChart();
+  });
+
+  window.addEventListener('resize', () => {
+    if (activeTab === 'height') renderHeightChart();
   });
 
   // Клик по дню в календаре истории
@@ -869,6 +1234,9 @@ function bindEvents() {
       workout.extendRest(15);
     } else if (action === 'reps-done') {
       workout.completeWork();
+    } else if (action === 'repeat') {
+      restartWorkout();
+      showToast('Сессия начата заново');
     } else if (action === 'finish') {
       closeWorkout();
       showToast('Комплекс завершён');
@@ -972,9 +1340,10 @@ function bindEvents() {
 
   els.timerLogBtn.addEventListener('click', () => {
     if (!activeTimerExerciseId) return;
-    const ex = EXERCISES.find((item) => item.id === activeTimerExerciseId);
+    const ex = findExercise(activeTimerExerciseId);
     const day = ensureDayData(state, selectedDate);
     const entry = day.exercises[activeTimerExerciseId];
+    if (!entry) return;
 
     entry.sets = Math.min(20, entry.sets + 1);
     if (ex && ex.metricType === 'time') {
@@ -993,6 +1362,7 @@ function bindEvents() {
   // Закрытие модалок по Escape
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      closeCustomModal();
       closeExerciseModal();
       closeTimerModal();
     }

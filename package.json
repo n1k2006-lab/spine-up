@@ -2,6 +2,7 @@
   "name": "spine-up",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "SpineUp — офлайн-PWA трекер осанки, декомпрессии позвоночника и замеров роста",
   "license": "MIT",
   "engines": {
@@ -9,6 +10,7 @@
   },
   "scripts": {
     "build:web": "node scripts/build-dist.mjs",
+    "test": "node scripts/test-core.mjs",
     "cap:add:android": "npm run build:web && npx cap add android",
     "cap:sync:android": "npm run build:web && npx cap sync android",
     "android:open": "npx cap open android"

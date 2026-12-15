@@ -286,7 +286,14 @@ export class WorkoutSession {
 
     if (second > 0 && second <= 3 && this.lastCountdownSecond !== second) {
       this.lastCountdownSecond = second;
-      this.playBeep(660, 0.08, 0.12);
+
+      // Отдых — тихий тик, чтобы услышать старт следующего подхода не глядя в экран.
+      if (this.phase === WORKOUT_PHASES.REST) {
+        this.playBeep(520, 0.06, 0.08);
+      } else {
+        this.playBeep(660, 0.08, 0.12);
+      }
+
       hapticImpact('LIGHT', { enabled: this.isVibrationEnabled() });
     }
 
