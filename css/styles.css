@@ -1144,6 +1144,63 @@ body {
   margin: 4px auto;
 }
 
+/* Компактная GIF-анимация над таймером/счётчиком: не выдавливает счётчик с экрана */
+.workout-figure-compact {
+  aspect-ratio: 4 / 3;
+  max-height: 170px;
+  margin: 0 auto;
+}
+
+/* Спойлер «Как выполнять» внутри тренировки */
+.workout-guide {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.workout-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  list-style: none;
+}
+
+.workout-guide summary::-webkit-details-marker {
+  display: none;
+}
+
+.workout-steps {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.workout-tip {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 193, 7, 0.12);
+  border: 1px solid rgba(255, 193, 7, 0.3);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.workout-next-tip {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.workout-actions-single {
+  grid-template-columns: 1fr;
+}
+
 /* Height chart (canvas) */
 .height-chart-card {
   display: flex;
@@ -1309,15 +1366,14 @@ body {
 .section-actions {
   display: flex;
   align-items: center;
+  gap: 8px;
+}
 
 .ex-title-main {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-  gap: 8px;
 }
 
 .btn-tiny {

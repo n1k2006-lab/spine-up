@@ -1,4 +1,5 @@
 import { hapticImpact, hapticNotification, requestWakeLock, releaseWakeLock } from './native.js';
+import { playBeep, unlockAudio } from './audio.js';
 
 export class WorkoutTimer {
   constructor({ onTick, onComplete, getSettings }) {
@@ -12,7 +13,6 @@ export class WorkoutTimer {
     this.endTimestamp = null;
     this.intervalId = null;
     this.lastBeepSecond = null;
-    this.audioCtx = null;
   }
 
   setDuration(seconds) {
@@ -29,7 +29,8 @@ export class WorkoutTimer {
       this.remainingMs = this.totalSeconds * 1000;
     }
 
-    this.unlockAudio();
+    // Общий AudioContext из js/audio.js — разблокируем его по действию пользователя.
+    unlockAudio();
     this.running = true;
     this.endTimestamp = Date.now() + this.remainingMs;
 
@@ -79,6 +80,11 @@ export class WorkoutTimer {
     return settings ? settings.vibrate !== false : true;
   }
 
+  isSoundEnabled() {
+    const settings = this.getSettings ? this.getSettings() : null;
+    return settings ? settings.sound !== false : true;
+  }
+
   handleTick() {
     this.remainingMs = Math.max(0, this.endTimestamp - Date.now());
     const remainingSec = Math.ceil(this.remainingMs / 1000);
@@ -86,7 +92,7 @@ export class WorkoutTimer {
     // Короткий сигнал на последних 3 секундах
     if (remainingSec > 0 && remainingSec <= 3 && this.lastBeepSecond !== remainingSec) {
       this.lastBeepSecond = remainingSec;
-      this.playBeep(660, 0.08, 0.12);
+      playBeep(660, 0.08, 0.12, this.isSoundEnabled());
       hapticImpact('LIGHT', { enabled: this.isVibrationEnabled() });
     }
 
@@ -111,45 +117,14 @@ export class WorkoutTimer {
     });
   }
 
-  unlockAudio() {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!this.audioCtx) {
-      this.audioCtx = new AudioCtx();
-    }
-    if (this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume().catch(() => {});
-    }
-  }
-
-  playBeep(freq = 880, duration = 0.18, volume = 0.2) {
-    const settings = this.getSettings ? this.getSettings() : { sound: true };
-    if (!settings.sound || !this.audioCtx) return;
-
-    try {
-      const osc = this.audioCtx.createOscillator();
-      const gain = this.audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(volume, this.audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, this.audioCtx.currentTime + duration);
-
-      osc.connect(gain);
-      gain.connect(this.audioCtx.destination);
-      osc.start();
-      osc.stop(this.audioCtx.currentTime + duration);
-    } catch {
-      // Игнорируем ограничения автовоспроизведения браузера
-    }
-  }
-
   notifyFinish() {
     const settings = this.getSettings ? this.getSettings() : { sound: true, vibrate: true };
+    const soundOn = this.isSoundEnabled();
 
-    if (settings.sound) {
-      this.playBeep(880, 0.16, 0.25);
-      setTimeout(() => this.playBeep(1046, 0.16, 0.25), 180);
-      setTimeout(() => this.playBeep(1318, 0.35, 0.28), 360);
+    playBeep(880, 0.16, 0.25, soundOn);
+    if (soundOn) {
+      setTimeout(() => playBeep(1046, 0.16, 0.25), 180);
+      setTimeout(() => playBeep(1318, 0.35, 0.28), 360);
     }
 
     hapticNotification('SUCCESS', { enabled: settings.vibrate !== false });

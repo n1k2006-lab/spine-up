@@ -56,6 +56,8 @@ export function formatShortDate(dateKey) {
 const PROFILE_VALUES = ['all', 'morning', 'evening'];
 const PREP_SECONDS_VALUES = [3, 5, 10];
 const REST_SECONDS_VALUES = [15, 25, 30, 45];
+// Порядок подходов в авто-тренировке: circuit — по кругам, sets — по упражнениям.
+const WORKOUT_ORDER_VALUES = ['circuit', 'sets'];
 const REMINDER_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const POSTURE_PING_SLOTS = 2;
 
@@ -117,6 +119,8 @@ export function normalizeSettings(raw) {
     vibrate: raw?.vibrate ?? true,
     profile: PROFILE_VALUES.includes(raw?.profile) ? raw.profile : 'all',
     includeExtraBlock: typeof raw?.includeExtraBlock === 'boolean' ? raw.includeExtraBlock : true,
+    // Старые бэкапы без поля получают круговой порядок — он безопаснее для спины.
+    workoutOrder: WORKOUT_ORDER_VALUES.includes(raw?.workoutOrder) ? raw.workoutOrder : 'circuit',
     prepSeconds: PREP_SECONDS_VALUES.includes(prep) ? prep : 5,
     restSeconds: REST_SECONDS_VALUES.includes(rest) ? rest : 25,
     reminders: normalizeReminders(raw?.reminders)
@@ -337,13 +341,30 @@ export function getDayCompletion(state, dateKey, exerciseList = null) {
 
 // Список для истории/стриков: базовые упражнения + те свои, что уже были в этом дне.
 // Так добавление нового своего упражнения не «портит» прошлые 100%-дни.
+//
+// Если доп-блок (шея и челюсть) выключен в настройках, он не попадает в знаменатель —
+// но только при условии, что по нему в этот день нет записанного прогресса. Иначе
+// проценты на вкладке «Сегодня» и в «Истории» расходились бы.
 function getHistoryExerciseList(state, dateKey) {
   const dayEntries = state?.days?.[dateKey]?.exercises ?? {};
+  const includeExtraBlock = state?.settings?.includeExtraBlock !== false;
 
-  return getAllExerciseDefs(state).filter(
-    (exercise) =>
-      !exercise.isCustom || Object.prototype.hasOwnProperty.call(dayEntries, exercise.id)
-  );
+  return getAllExerciseDefs(state).filter((exercise) => {
+    const hasDayEntry = Object.prototype.hasOwnProperty.call(dayEntries, exercise.id);
+
+    if (exercise.isCustom && !hasDayEntry) return false;
+    if (!includeExtraBlock && exercise.isExtraBlock && !hasEntryProgress(dayEntries[exercise.id])) {
+      return false;
+    }
+
+    return true;
+  });
+}
+
+// Есть ли в записи дня хоть один засчитанный подход.
+function hasEntryProgress(entry) {
+  if (!entry) return false;
+  return Boolean(entry.done) || (Number(entry.sets) || 0) > 0;
 }
 
 // Есть ли в дне хоть какой-то прогресс. Смотрим сырые записи дня, поэтому

@@ -13,6 +13,7 @@ export const EXERCISES = [
     defaultTimer: 45,
     profiles: ['all', 'evening'],
     image: 'assets/img/dead-hang.jpg',
+    animation: 'assets/img/dead-hang.gif',
     steps: [
       'Возьмись за перекладину прямым хватом на ширине плеч.',
       'Плавно опустись в полный вис, расслабив поясницу и таз.',
@@ -35,6 +36,7 @@ export const EXERCISES = [
     defaultTimer: 30,
     profiles: ['all', 'morning', 'evening'],
     image: 'assets/img/cobra.jpg',
+    animation: 'assets/img/cobra.gif',
     steps: [
       'Ляг на живот, ладони поставь на пол на уровне груди.',
       'На вдохе плавно выжми грудную клетку вверх, расправляя плечи.',
@@ -57,6 +59,7 @@ export const EXERCISES = [
     defaultTimer: 40,
     profiles: ['all', 'morning', 'evening'],
     image: 'assets/img/childs-pose.jpg',
+    animation: 'assets/img/childs-pose.gif',
     steps: [
       'На четвереньках сделай 8–10 плавных прогибов и округлений спины.',
       'Опусти таз на пятки, колени слегка разведи в стороны.',
@@ -79,6 +82,7 @@ export const EXERCISES = [
     defaultTimer: 30,
     profiles: ['all', 'evening'],
     image: 'assets/img/superman.jpg',
+    animation: 'assets/img/superman.gif',
     steps: [
       'Ляг на живот, вытяни прямые руки вперёд, ноги держи вместе.',
       'Одновременно приподними грудь, руки и прямые ноги на 10–15 см от пола.',
@@ -101,6 +105,7 @@ export const EXERCISES = [
     defaultTimer: 40,
     profiles: ['all', 'morning', 'evening'],
     image: 'assets/img/wall-angels.jpg',
+    animation: 'assets/img/wall-angels.gif',
     steps: [
       'Прижмись к ровной стене затылком, лопатками, ягодицами и пятками.',
       'Согни руки под 90° и прижми локти и тыльную сторону кистей к стене.',
@@ -123,6 +128,7 @@ export const EXERCISES = [
     defaultTimer: 45,
     profiles: ['all', 'morning', 'evening'],
     image: 'assets/img/plank.jpg',
+    animation: 'assets/img/plank.gif',
     steps: [
       'Прими упор на предплечья, локти строго под плечевыми суставами.',
       'Вытяни тело в ровную струну от макушки до пяток.',
@@ -146,6 +152,7 @@ export const EXERCISES = [
     defaultTimer: 30,
     profiles: ['all', 'morning', 'evening'],
     image: 'assets/img/chin-tucks.svg',
+    animation: 'assets/img/chin-tucks.gif',
     steps: [
       'Сядь или встань ровно, взгляд прямо, плечи опущены и расслаблены.',
       'Мягко отведи подбородок назад, как будто делаешь «двойной подбородок».',
@@ -169,6 +176,7 @@ export const EXERCISES = [
     defaultTimer: 45,
     profiles: ['all', 'evening'],
     image: 'assets/img/jaw-relax.svg',
+    animation: 'assets/img/jaw-relax.gif',
     steps: [
       'Положи кончики пальцев на скулы и круговыми движениями промассируй жевательные мышцы.',
       'Приоткрой рот так, чтобы челюсть не щёлкала, и расслабь язык у нижних зубов.',

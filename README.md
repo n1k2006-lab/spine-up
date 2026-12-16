@@ -187,7 +187,7 @@ Node 24 → JDK 21 (temurin) → Android SDK → Gradle (с кэшем `gradle/a
 **Доп-блок «Шея и челюсть»** (`isExtraBlock: true`, `categoryType: 'relax'`, чип фиолетовый):
 - `chin_tucks` — 3×10 повт., есть во всех профилях;
 - `jaw_relax` — 2×45 сек, только вечером;
-- иллюстрации — `assets/img/chin-tucks.svg` и `jaw-relax.svg`.
+- иллюстрации — `assets/img/chin-tucks.svg` и `jaw-relax.svg`, анимации — `assets/img/chin-tucks.gif` и `jaw-relax.gif`.
 
 **Авто-тренировка** (`js/workout.js`) запускается кнопкой «▶ Начать комплекс»:
 
@@ -196,14 +196,16 @@ PREP (settings.prepSeconds, по умолчанию 5с) → WORK → REST (sett
 ```
 
 - очередь строится из оставшихся подходов (`done === true` и `sets >= targetSets` пропускаются; при повторном запуске выполненного комплекса приложение спросит «Пройти заново?»);
+- порядок задаёт `settings.workoutOrder`: `'circuit'` (по умолчанию) — кругами, по одному подходу каждого упражнения (1-е подходы всех, затем 2-е и т.д.), `'sets'` — все подходы упражнения подряд. Частично выполненное упражнение пропускается в уже пройденных кругах и возвращается в следующем; в каждом элементе очереди есть `round` / `totalRounds`, а на экране показывается «Круг 2 из 3 • Шаг 10 из 23»;
 - `metricType: 'time'` — обратный отсчёт с кольцом, бипами и `hapticImpact` на 3-2-1, авто-зачёт подхода и `hapticNotification('SUCCESS')` на финише;
 - `metricType: 'reps'` — целевое число повторений и кнопка «Готово — к отдыху» (плюс секундомер);
-- REST — превью следующего подхода, `+15с` и «Пропустить отдых»;
-- управление: `Пауза / Продолжить`, `Пропустить подход`, `Закрыть`; Android-«Назад» ставит сессию на паузу и спрашивает подтверждение (подходы уже сохранены);
+- PREP показывает GIF-анимацию техники и сразу раскрытый спойлер «📖 Как выполнять» (шаги + совет), WORK — компактную анимацию над таймером и свёрнутый спойлер;
+- REST — превью следующего подхода (GIF + совет), `+15с`, «Пропустить отдых» и `Пауза / Продолжить`;
+- управление: `Пауза / Продолжить`, `Пропустить подход`, `Закрыть`; Android-«Назад» и `Escape` ставят сессию на паузу и спрашивают подтверждение (подходы уже сохранены), после отмены таймер продолжает идти только если он шёл до этого;
 - `requestWakeLock()` держит экран включённым на время сессии, `releaseWakeLock()` — на паузе/закрытии/финише;
-- звук и вибрация подчиняются `settings.sound` / `settings.vibrate`.
+- звук и вибрация подчиняются `settings.sound` / `settings.vibrate`, а сам звук идёт через общий синглтон `js/audio.js` (один `AudioContext` на приложение, без утечки контекстов в WebView).
 
-Новые настройки (вкладка «Данные»): тумблер доп-блока, подготовка `3/5/10 сек`, отдых `15/25/30/45 сек`. Старый `localStorage` без этих полей загружается с дефолтами (`all`, `true`, `5`, `25`) — миграция не нужна. Карточка «Напоминания (Android)» хранит `settings.reminders`, и бэкап без этого поля тоже получает дефолты (`false`, `08:00`, `21:00`, `13:00`/`17:00`) — подробности в разделе «Локальные напоминания (Android)».
+Новые настройки (вкладка «Данные»): тумблер доп-блока, подготовка `3/5/10 сек`, отдых `15/25/30/45 сек`, порядок авто-тренировки `circuit`/`sets`. Старый `localStorage` без этих полей загружается с дефолтами (`all`, `true`, `5`, `25`, `circuit`) — миграция не нужна. Карточка «Напоминания (Android)» хранит `settings.reminders`, и бэкап без этого поля тоже получает дефолты (`false`, `08:00`, `21:00`, `13:00`/`17:00`) — подробности в разделе «Локальные напоминания (Android)».
 
 ### Цели, свои упражнения и автопрогрессия
 
@@ -228,7 +230,7 @@ PREP (settings.prepSeconds, по умолчанию 5с) → WORK → REST (sett
 
 ## Контекст для доработки в DeepSeek / Cline
 
-**Стек:** Vanilla ES Modules (`index.html`, `css/styles.css`, `js/exercises.js`, `js/storage.js`, `js/progression.js`, `js/chart.js`, `js/timer.js`, `js/workout.js`, `js/notifications.js`, `js/app.js`), PWA (`manifest.json`, `sw.js`), обёртка для Android через Capacitor 9 (`package.json`, `capacitor.config.json`, `scripts/build-dist.mjs`). Без сборщиков и фреймворков во фронтенде.
+**Стек:** Vanilla ES Modules (`index.html`, `css/styles.css`, `js/exercises.js`, `js/storage.js`, `js/progression.js`, `js/chart.js`, `js/audio.js`, `js/timer.js`, `js/workout.js`, `js/notifications.js`, `js/app.js`), PWA (`manifest.json`, `sw.js`), обёртка для Android через Capacitor 9 (`package.json`, `capacitor.config.json`, `scripts/build-dist.mjs`). Без сборщиков и фреймворков во фронтенде.
 
 **Хранилище:** `localStorage` под ключом `spineup_data_v1`.
 
@@ -275,4 +277,4 @@ state = {
 - Список упражнений берётся только через `getEffectiveExerciseList(state)` / `findExerciseDef(state, id)`, иначе переопределённые цели и свои упражнения не попадут в UI и авто-тренировку.
 - При изменении HTML/CSS/JS поднимай `CACHE_NAME` в `sw.js` (сейчас `spineup-v6`) и добавляй новые файлы в `STATIC_ASSETS` (там уже есть `./js/notifications.js`), иначе у пользователей останется старая версия из кэша.
 - Плагины Capacitor подключаются только в `js/native.js` / `js/notifications.js` через `window.Capacitor?.Plugins`; bare-imports внутри `js/` запрещены (`npm test` это проверяет).
-- Проверки: `npm test` (рантайм-тесты ядра, включая старый JSON-бэкап, цели, свои упражнения, автопрогрессию, нормализацию `settings.reminders`, `buildReminderPayloads` и `syncReminders` с моком плагина), `node --check js/*.js`, `npm run build:web`.
+- Проверки: `npm test` (рантайм-тесты ядра, включая старый JSON-бэкап, цели, свои упражнения, автопрогрессию, порядок авто-тренировки `circuit`/`sets`, поля `describeItem` для GIF и техники, историю с выключенным доп-блоком, нормализацию `settings.reminders`, `buildReminderPayloads` и `syncReminders` с моком плагина), `node --check js/*.js`, `npm run build:web`.

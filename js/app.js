@@ -104,6 +104,7 @@ const els = {
   toggleExtraBlock: document.getElementById('toggle-extra-block'),
   selectPrepSeconds: document.getElementById('select-prep-seconds'),
   selectRestSeconds: document.getElementById('select-rest-seconds'),
+  selectWorkoutOrder: document.getElementById('select-workout-order'),
   remindersStatus: document.getElementById('reminders-status'),
   remindersNote: document.getElementById('reminders-note'),
   reminderMorningEnabled: document.getElementById('reminder-morning-enabled'),
@@ -544,6 +545,7 @@ function renderSettingsTab() {
   els.toggleExtraBlock.checked = Boolean(state.settings.includeExtraBlock);
   els.selectPrepSeconds.value = String(state.settings.prepSeconds);
   els.selectRestSeconds.value = String(state.settings.restSeconds);
+  els.selectWorkoutOrder.value = state.settings.workoutOrder === 'sets' ? 'sets' : 'circuit';
   renderReminderSettings();
 }
 
@@ -753,9 +755,22 @@ function openExerciseModal(exId) {
 
   els.modalImg.classList.remove('hidden');
   els.modalImgFallback.classList.add('hidden');
-  els.modalImg.src = ex.image;
+
+  // Сначала — GIF-анимация (если есть), при ошибке загрузки — статичное превью,
+  // и только если не загрузилось и оно, показываем текстовую заглушку.
+  const primarySrc = ex.animation || ex.image;
+  els.modalImg.src = primarySrc;
   els.modalImg.alt = ex.title;
   els.modalImg.onerror = () => {
+    if (ex.image && ex.image !== primarySrc) {
+      els.modalImg.onerror = () => {
+        els.modalImg.classList.add('hidden');
+        els.modalImgFallback.classList.remove('hidden');
+      };
+      els.modalImg.src = ex.image;
+      return;
+    }
+
     els.modalImg.classList.add('hidden');
     els.modalImgFallback.classList.remove('hidden');
   };
@@ -832,6 +847,7 @@ function resetGoalFromModal() {
   if (!ex) return;
 
   resetExerciseOverride(state, ex.id);
+  syncTodayAmountIfUntouched(ex.id, findExercise(ex.id)?.defaultAmount);
   renderAll();
   renderGoalEditor(findExercise(ex.id));
   showToast('Цель сброшена к стандарту');
@@ -957,7 +973,8 @@ const WORKOUT_PHASE_LABELS = {
 
 function startWorkout() {
   const list = activeExerciseList();
-  let items = buildWorkoutItems(state, selectedDate, list);
+  const mode = state.settings.workoutOrder;
+  let items = buildWorkoutItems(state, selectedDate, list, { mode });
 
   if (items.length === 0) {
     const restart = confirm('Комплекс на эту дату уже выполнен. Пройти заново?');
@@ -972,7 +989,7 @@ function startWorkout() {
     }
     saveState(state);
 
-    items = buildWorkoutItems(state, selectedDate, list);
+    items = buildWorkoutItems(state, selectedDate, list, { mode });
     if (items.length === 0) return;
   }
 
@@ -1024,10 +1041,58 @@ function restartWorkout() {
   startWorkout();
 }
 
-function workoutControlsHtml(view) {
+// Анимация техники (GIF). Если GIF не загрузился — молча падаем на статичное превью,
+// чтобы в APK/офлайне вместо картинки не оставался пустой блок.
+function workoutMediaHtml(item, compact) {
+  if (!item) return '';
+
+  const src = item.animation || item.image;
+  if (!src) return '';
+
+  const fallback = item.image && item.image !== src ? item.image : '';
+  const onerror = fallback
+    ? `this.onerror=null;this.src='${fallback}'`
+    : "this.style.opacity='0.25'";
+  const figureClass = compact ? 'workout-figure workout-figure-compact' : 'workout-figure';
+
   return `
-    <div class="workout-actions">
-      <button class="btn btn-outline" type="button" data-workout-action="skip">Пропустить подход</button>
+    <div class="${figureClass}">
+      <img src="${src}" alt="${escapeHtml(item.title)}" onerror="${onerror}" />
+    </div>
+  `;
+}
+
+// Спойлер «Как выполнять»: шаги техники + совет. `open` — раскрыть сразу (фаза подготовки).
+function workoutGuideHtml(item, { open = false } = {}) {
+  if (!item) return '';
+
+  const steps = Array.isArray(item.steps) ? item.steps : [];
+  const tip = typeof item.tip === 'string' ? item.tip.trim() : '';
+  if (steps.length === 0 && !tip) return '';
+
+  const stepsHtml =
+    steps.length > 0
+      ? `<ol class="workout-steps">${steps.map((step) => `<li>${escapeHtml(step)}</li>`).join('')}</ol>`
+      : '';
+
+  return `
+    <details class="workout-guide"${open ? ' open' : ''}>
+      <summary>📖 Как выполнять</summary>
+      ${stepsHtml}
+      ${tip ? `<div class="workout-tip">💡 ${escapeHtml(tip)}</div>` : ''}
+    </details>
+  `;
+}
+
+// skip: false — в фазе отдыха кнопку «Пропустить подход» не дублируем.
+function workoutControlsHtml(view, { skip = true } = {}) {
+  return `
+    <div class="workout-actions${skip ? '' : ' workout-actions-single'}">
+      ${
+        skip
+          ? '<button class="btn btn-outline" type="button" data-workout-action="skip">Пропустить подход</button>'
+          : ''
+      }
       <button class="btn btn-secondary" type="button" data-workout-action="pause">
         ${view.running ? 'Пауза' : 'Продолжить'}
       </button>
@@ -1072,13 +1137,12 @@ function workoutBodyHtml(view) {
   if (view.phase === WORKOUT_PHASES.PREP) {
     return `
       <div class="workout-body-stack">
-        <div class="workout-figure">
-          <img src="${item.image}" alt="${escapeHtml(item.title)}" onerror="this.style.opacity='0.25'" />
-        </div>
+        ${workoutMediaHtml(item, false)}
         <div class="workout-heading">${escapeHtml(item.title)}</div>
         <div class="workout-sub">Подход ${item.setNumber} из ${item.totalSets} • ${item.amount} ${escapeHtml(item.unit)}</div>
         <div class="workout-countdown" data-workout-count>${formatSeconds(view.remainingSeconds)}</div>
         <div class="workout-hint">${view.running ? 'Приготовься…' : 'Пауза'}</div>
+        ${workoutGuideHtml(item, { open: true })}
         ${workoutControlsHtml(view)}
       </div>
     `;
@@ -1089,6 +1153,7 @@ function workoutBodyHtml(view) {
       const offset = RING_CIRCUMFERENCE * (1 - view.progressRatio);
       return `
         <div class="workout-body-stack">
+          ${workoutMediaHtml(item, true)}
           <div class="workout-heading">${escapeHtml(item.title)}</div>
           <div class="workout-sub">Подход ${item.setNumber} из ${item.totalSets}</div>
           <div class="timer-circle workout-circle">
@@ -1099,6 +1164,7 @@ function workoutBodyHtml(view) {
             </svg>
             <div class="timer-value" data-workout-count>${formatSeconds(view.remainingSeconds)}</div>
           </div>
+          ${workoutGuideHtml(item, { open: false })}
           ${workoutControlsHtml(view)}
         </div>
       `;
@@ -1106,10 +1172,12 @@ function workoutBodyHtml(view) {
 
     return `
       <div class="workout-body-stack">
+        ${workoutMediaHtml(item, true)}
         <div class="workout-heading">${escapeHtml(item.title)}</div>
         <div class="workout-sub">Подход ${item.setNumber} из ${item.totalSets}</div>
         <div class="workout-reps">${item.amount} <span>${escapeHtml(item.unit)}</span></div>
         <div class="workout-elapsed">Прошло: <span data-workout-elapsed>${formatSeconds(view.elapsedSeconds)}</span></div>
+        ${workoutGuideHtml(item, { open: false })}
         <button class="btn btn-success full-width" type="button" data-workout-action="reps-done">
           Готово — к отдыху
         </button>
@@ -1125,10 +1193,12 @@ function workoutBodyHtml(view) {
       ${
         next
           ? `<div class="workout-next">
-               <img src="${next.image}" alt="${escapeHtml(next.title)}" onerror="this.style.opacity='0.25'" />
+               <img src="${next.animation || next.image}" alt="${escapeHtml(next.title)}"
+                 onerror="this.onerror=null;this.src='${next.image}'" />
                <div>
                  <div class="workout-next-title">Далее: ${escapeHtml(next.title)}</div>
                  <div class="workout-next-sub">Подход ${next.setNumber} из ${next.totalSets} • ${next.amount} ${escapeHtml(next.unit)}</div>
+                 ${next.tip ? `<div class="workout-next-tip">💡 ${escapeHtml(next.tip)}</div>` : ''}
                </div>
              </div>`
           : ''
@@ -1137,7 +1207,7 @@ function workoutBodyHtml(view) {
         <button class="btn btn-secondary" type="button" data-workout-action="rest-extend">+15с</button>
         <button class="btn btn-primary" type="button" data-workout-action="rest-skip">Пропустить отдых</button>
       </div>
-      ${workoutControlsHtml(view)}
+      ${workoutControlsHtml(view, { skip: false })}
     </div>
   `;
 }
@@ -1153,7 +1223,7 @@ function renderWorkout(force = false) {
   els.workoutPosition.textContent =
     view.phase === WORKOUT_PHASES.DONE
       ? `Выполнено подходов: ${view.stats.sets}`
-      : `Шаг ${view.position.current} из ${view.position.total}`;
+      : `Круг ${view.item?.round ?? 1} из ${view.item?.totalRounds ?? 1} • Шаг ${view.position.current} из ${view.position.total}`;
 
   if (force || lastWorkoutPhase !== view.phase) {
     els.workoutBody.innerHTML = workoutBodyHtml(view);
@@ -1197,24 +1267,35 @@ function isModalOpen(element) {
   return Boolean(element) && !element.classList.contains('hidden');
 }
 
+// Единый сценарий закрытия тренировки: пауза → подтверждение → закрыть или продолжить.
+// Возвращает true, если модалка тренировки была открыта и сценарий её обработал.
+function requestWorkoutClose() {
+  if (!isModalOpen(els.workoutModal)) return false;
+
+  if (!workout || !workout.isActive) {
+    closeWorkout();
+    return true;
+  }
+
+  // Запоминаем, шла ли тренировка: после confirm нельзя будить таймер, если он стоял на паузе.
+  const wasRunning = workout.running;
+  workout.pause();
+  renderWorkout(true);
+
+  if (confirm('Выполненные подходы уже сохранены. Закрыть тренировку?')) {
+    closeWorkout();
+  } else {
+    if (wasRunning === true) workout.resume();
+    renderWorkout(true);
+  }
+
+  return true;
+}
+
 // Приоритеты системной кнопки «Назад» на Android.
 function handleAndroidBack() {
   if (isModalOpen(els.workoutModal)) {
-    if (workout && workout.isActive) {
-      workout.pause();
-      renderWorkout(true);
-
-      const shouldClose = confirm('Выполненные подходы уже сохранены. Закрыть тренировку?');
-      if (shouldClose) {
-        closeWorkout();
-      } else {
-        workout.resume();
-        renderWorkout(true);
-      }
-      return;
-    }
-
-    closeWorkout();
+    requestWorkoutClose();
     return;
   }
 
@@ -1470,6 +1551,16 @@ function bindEvents() {
     saveState(state);
   });
 
+  els.selectWorkoutOrder.addEventListener('change', () => {
+    state.settings.workoutOrder = els.selectWorkoutOrder.value === 'sets' ? 'sets' : 'circuit';
+    saveState(state);
+    showToast(
+      state.settings.workoutOrder === 'sets'
+        ? 'Порядок: все подходы упражнения подряд'
+        : 'Порядок: по кругам'
+    );
+  });
+
   // Настройки
   els.toggleSound.addEventListener('change', () => {
     state.settings.sound = els.toggleSound.checked;
@@ -1493,7 +1584,8 @@ function bindEvents() {
     a.href = url;
     a.download = `spineup-backup-${getTodayKey()}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    // Отзываем URL в следующем тике: мгновенный revoke ломает скачивание в Android WebView.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Бэкап скачан');
   });
 
@@ -1576,13 +1668,13 @@ function bindEvents() {
     showToast(`+1 подход засчитан (${ex ? ex.title : ''})`);
   });
 
-  // Закрытие модалок по Escape
+  // Закрытие модалок по Escape (тренировка — через тот же сценарий, что и «Назад»)
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      closeCustomModal();
-      closeExerciseModal();
-      closeTimerModal();
-    }
+    if (e.key !== 'Escape') return;
+    if (requestWorkoutClose()) return;
+    closeCustomModal();
+    closeExerciseModal();
+    closeTimerModal();
   });
 }
 

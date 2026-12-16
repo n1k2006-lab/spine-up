@@ -29,7 +29,7 @@ const storage = await import('../js/storage.js');
 const progression = await import('../js/progression.js');
 const chart = await import('../js/chart.js');
 const notifications = await import('../js/notifications.js');
-const { buildWorkoutItems } = await import('../js/workout.js');
+const { buildWorkoutItems, WorkoutSession } = await import('../js/workout.js');
 
 const results = [];
 const asyncTests = [];
@@ -208,6 +208,130 @@ test('своё упражнение фильтруется по профилям
 
   assert.ok(!morning.some((ex) => ex.id === eveningOnly.id));
   assert.ok(evening.some((ex) => ex.id === eveningOnly.id));
+});
+
+// ---------- авто-тренировка: порядок подходов ----------
+
+function fullExerciseList(state) {
+  return storage.getEffectiveExerciseList(state, { profile: 'all', includeExtraBlock: true });
+}
+
+test('buildWorkoutItems: режим circuit идёт кругами — 1-е подходы, затем 2-е и 3-и', () => {
+  const state = freshState();
+  const today = storage.getTodayKey();
+  const list = fullExerciseList(state);
+
+  const items = buildWorkoutItems(state, today, list, { mode: 'circuit' });
+  const expectedTotal = list.reduce((sum, ex) => sum + ex.targetSets, 0);
+
+  assert.equal(items.length, expectedTotal);
+  assert.ok(items.every((item) => item.totalRounds === 3), 'кругов столько же, сколько максимум подходов');
+
+  // В каждом круге упражнение встречается не более одного раза
+  for (const round of [1, 2, 3]) {
+    const ids = items.filter((item) => item.round === round).map((item) => item.exerciseId);
+    assert.equal(new Set(ids).size, ids.length);
+  }
+
+  // Первый круг — по одному первому подходу каждого упражнения в порядке списка
+  const firstRound = items.slice(0, list.length);
+  assert.deepEqual(firstRound.map((item) => item.exerciseId), list.map((ex) => ex.id));
+  assert.ok(firstRound.every((item) => item.round === 1 && item.setNumber === 1));
+
+  // Номера кругов не убывают
+  const rounds = items.map((item) => item.round);
+  assert.deepEqual(rounds, [...rounds].sort((a, b) => a - b));
+
+  // В третьем круге нет упражнения с двумя подходами (jaw_relax)
+  const thirdRound = items.filter((item) => item.round === 3);
+  assert.equal(thirdRound.length, list.filter((ex) => ex.targetSets >= 3).length);
+  assert.ok(!thirdRound.some((item) => item.exerciseId === 'jaw_relax'));
+});
+
+test('buildWorkoutItems: circuit при 1 выполненном подходе пропускает упражнение в 1-м круге', () => {
+  const state = freshState();
+  const today = storage.getTodayKey();
+  const list = fullExerciseList(state);
+
+  const day = storage.ensureDayData(state, today);
+  day.exercises.plank.sets = 1;
+  day.exercises.plank.amount = 60;
+
+  const items = buildWorkoutItems(state, today, list, { mode: 'circuit' });
+  const plankItems = items.filter((item) => item.exerciseId === 'plank');
+
+  assert.deepEqual(plankItems.map((item) => item.round), [2, 3]);
+  assert.deepEqual(plankItems.map((item) => item.setNumber), [2, 3]);
+  assert.ok(plankItems.every((item) => item.amount === 60));
+
+  // Первый круг короче на один шаг, второй — полный
+  assert.equal(items.filter((item) => item.round === 1).length, list.length - 1);
+  assert.equal(items.filter((item) => item.round === 2).length, list.length);
+  assert.equal(items.length, list.reduce((sum, ex) => sum + ex.targetSets, 0) - 1);
+});
+
+test('buildWorkoutItems: режим sets сохраняет все подходы упражнения подряд', () => {
+  const state = freshState();
+  const today = storage.getTodayKey();
+  const list = fullExerciseList(state);
+
+  const items = buildWorkoutItems(state, today, list, { mode: 'sets' });
+  const expectedOrder = list.flatMap((ex) => Array.from({ length: ex.targetSets }, () => ex.id));
+
+  assert.deepEqual(items.map((item) => item.exerciseId), expectedOrder);
+  assert.deepEqual(
+    items.filter((item) => item.exerciseId === 'plank').map((item) => item.setNumber),
+    [1, 2, 3]
+  );
+
+  const first = items[0];
+  assert.equal(first.round, 1);
+  assert.equal(first.totalRounds, first.totalSets);
+});
+
+test('WorkoutSession.getView().item отдаёт анимацию, технику, совет и номер круга', () => {
+  const state = freshState();
+  const today = storage.getTodayKey();
+  const list = fullExerciseList(state);
+  const items = buildWorkoutItems(state, today, list, { mode: 'circuit' });
+
+  const session = new WorkoutSession({ state, dateKey: today, items });
+  const view = session.getView();
+
+  assert.equal(view.item.exerciseId, 'dead_hang');
+  assert.equal(view.item.animation, 'assets/img/dead-hang.gif');
+  assert.equal(view.item.image, 'assets/img/dead-hang.jpg');
+  assert.ok(Array.isArray(view.item.steps) && view.item.steps.length > 0);
+  assert.equal(typeof view.item.tip, 'string');
+  assert.ok(view.item.tip.length > 0);
+  assert.equal(view.item.round, 1);
+  assert.equal(view.item.totalRounds, 3);
+});
+
+test('история при выключенном доп-блоке даёт 100%, когда закрыты 6 базовых упражнений', () => {
+  const state = freshState();
+  const yesterday = storage.shiftDateKey(storage.getTodayKey(), -1);
+
+  state.settings.includeExtraBlock = false;
+  const day = storage.ensureDayData(state, yesterday);
+
+  for (const exercise of storage.getAllExerciseDefs(state)) {
+    if (exercise.isExtraBlock) continue;
+    day.exercises[exercise.id].sets = exercise.targetSets;
+    day.exercises[exercise.id].done = true;
+  }
+
+  const stats = storage.getDayCompletion(state, yesterday);
+  assert.equal(stats.totalCount, 6);
+  assert.equal(stats.completedCount, 6);
+  assert.equal(stats.percent, 100);
+  assert.equal(stats.isFull, true);
+
+  // Включённый доп-блок снова тянет шею и челюсть в знаменатель
+  state.settings.includeExtraBlock = true;
+  const withExtra = storage.getDayCompletion(state, yesterday);
+  assert.equal(withExtra.totalCount, 8);
+  assert.equal(withExtra.percent, 75);
 });
 
 

@@ -7,6 +7,7 @@
 
 import { ensureDayData, getDayExercise, saveState } from './storage.js';
 import { hapticImpact, hapticNotification, requestWakeLock, releaseWakeLock } from './native.js';
+import { playBeep, unlockAudio } from './audio.js';
 
 export const WORKOUT_PHASES = {
   PREP: 'PREP',
@@ -18,10 +19,19 @@ export const WORKOUT_PHASES = {
 /**
  * Строит очередь подходов: по одному элементу на каждый оставшийся подход.
  * Выполненные упражнения (done === true или sets >= targetSets) пропускаются.
+ *
+ * mode:
+ *  - 'circuit' (по умолчанию) — кругами: 1-е подходы всех упражнений, потом 2-е и т.д.;
+ *  - 'sets' — последовательно: все оставшиеся подходы одного упражнения подряд.
+ *
+ * В каждом элементе есть round (номер круга) и totalRounds (сколько всего кругов),
+ * чтобы экран тренировки мог показать «Круг 2 из 3».
  */
-export function buildWorkoutItems(state, dateKey, exerciseList) {
-  const items = [];
+export function buildWorkoutItems(state, dateKey, exerciseList, { mode = 'circuit' } = {}) {
   const list = Array.isArray(exerciseList) ? exerciseList : [];
+
+  // Сначала отбираем упражнения с оставшимися подходами.
+  const pending = [];
 
   for (const exercise of list) {
     const entry = getDayExercise(state, dateKey, exercise.id);
@@ -29,14 +39,51 @@ export function buildWorkoutItems(state, dateKey, exerciseList) {
 
     if (entry.done || doneSets >= exercise.targetSets) continue;
 
-    const remainingSets = exercise.targetSets - doneSets;
-    for (let i = 0; i < remainingSets; i += 1) {
+    pending.push({
+      exercise,
+      amount: Number(entry.amount) || exercise.defaultAmount,
+      doneSets,
+      targetSets: exercise.targetSets
+    });
+  }
+
+  if (pending.length === 0) return [];
+
+  const items = [];
+
+  if (mode === 'sets') {
+    for (const row of pending) {
+      for (let setNum = row.doneSets + 1; setNum <= row.targetSets; setNum += 1) {
+        items.push({
+          exerciseId: row.exercise.id,
+          exercise: row.exercise,
+          amount: row.amount,
+          setNumber: setNum,
+          totalSets: row.targetSets,
+          round: setNum,
+          totalRounds: row.targetSets
+        });
+      }
+    }
+
+    return items;
+  }
+
+  // Круговой режим: максимум подходов среди незакрытых упражнений = число кругов.
+  const maxSets = pending.reduce((max, row) => Math.max(max, row.targetSets), 0);
+
+  for (let setNum = 1; setNum <= maxSets; setNum += 1) {
+    for (const row of pending) {
+      if (setNum <= row.doneSets || setNum > row.targetSets) continue;
+
       items.push({
-        exerciseId: exercise.id,
-        exercise,
-        amount: Number(entry.amount) || exercise.defaultAmount,
-        setNumber: doneSets + i + 1,
-        totalSets: exercise.targetSets
+        exerciseId: row.exercise.id,
+        exercise: row.exercise,
+        amount: row.amount,
+        setNumber: setNum,
+        totalSets: row.targetSets,
+        round: setNum,
+        totalRounds: maxSets
       });
     }
   }
@@ -82,7 +129,6 @@ export class WorkoutSession {
     this.endTimestamp = null;
     this.workStartTimestamp = null;
     this.lastCountdownSecond = null;
-    this.audioCtx = null;
 
     this.remainingMs = 0;
     this.totalMs = 0;
@@ -143,13 +189,19 @@ export class WorkoutSession {
       exerciseId: item.exerciseId,
       title: item.exercise.title,
       image: item.exercise.image,
+      // GIF-анимация техники; для своих упражнений её нет — падаем на статичное превью.
+      animation: item.exercise.animation || item.exercise.image,
+      steps: Array.isArray(item.exercise.steps) ? item.exercise.steps : [],
+      tip: item.exercise.tip || '',
       category: item.exercise.category,
       categoryType: item.exercise.categoryType,
       metricType: item.exercise.metricType,
       unit: item.exercise.unit,
       amount: item.amount,
       setNumber: item.setNumber,
-      totalSets: item.totalSets
+      totalSets: item.totalSets,
+      round: item.round ?? item.setNumber,
+      totalRounds: item.totalRounds ?? item.totalSets
     };
   }
 
@@ -159,7 +211,8 @@ export class WorkoutSession {
     if (this.finished || this.running) return;
     if (this.items.length === 0) return;
 
-    this.unlockAudio();
+    // Общий AudioContext из js/audio.js: разблокируем по действию пользователя.
+    unlockAudio();
     this.running = true;
     void requestWakeLock();
     this.armPhaseTimer();
@@ -289,9 +342,9 @@ export class WorkoutSession {
 
       // Отдых — тихий тик, чтобы услышать старт следующего подхода не глядя в экран.
       if (this.phase === WORKOUT_PHASES.REST) {
-        this.playBeep(520, 0.06, 0.08);
+        playBeep(520, 0.06, 0.08, this.isSoundEnabled());
       } else {
-        this.playBeep(660, 0.08, 0.12);
+        playBeep(660, 0.08, 0.12, this.isSoundEnabled());
       }
 
       hapticImpact('LIGHT', { enabled: this.isVibrationEnabled() });
@@ -346,7 +399,7 @@ export class WorkoutSession {
       this.remainingMs = 0;
     }
 
-    this.playBeep(880, 0.14, 0.2);
+    playBeep(880, 0.14, 0.2, this.isSoundEnabled());
     this.armPhaseTimer();
     this.emitPhase();
   }
@@ -359,11 +412,11 @@ export class WorkoutSession {
     if (log && item) {
       if (isTimeItem(item)) {
         hapticNotification('SUCCESS', { enabled: this.isVibrationEnabled() });
-        this.playBeep(880, 0.16, 0.25);
-        setTimeout(() => this.playBeep(1318, 0.3, 0.25), 180);
+        playBeep(880, 0.16, 0.25, this.isSoundEnabled());
+        setTimeout(() => playBeep(1318, 0.3, 0.25, this.isSoundEnabled()), 180);
       } else {
         hapticImpact('MEDIUM', { enabled: this.isVibrationEnabled() });
-        this.playBeep(880, 0.12, 0.2);
+        playBeep(880, 0.12, 0.2, this.isSoundEnabled());
       }
     }
 
@@ -403,8 +456,8 @@ export class WorkoutSession {
     void releaseWakeLock();
 
     if (this.isSoundEnabled()) {
-      this.playBeep(880, 0.16, 0.25);
-      setTimeout(() => this.playBeep(1318, 0.3, 0.25), 180);
+      playBeep(880, 0.16, 0.25, true);
+      setTimeout(() => playBeep(1318, 0.3, 0.25, true), 180);
     }
     hapticNotification('SUCCESS', { enabled: this.isVibrationEnabled() });
 
@@ -443,36 +496,6 @@ export class WorkoutSession {
   isSoundEnabled() {
     const settings = this.getSettings() ?? {};
     return settings.sound !== false;
-  }
-
-  unlockAudio() {
-    const AudioCtx = globalThis.window?.AudioContext || globalThis.window?.webkitAudioContext;
-    if (!AudioCtx) return;
-
-    if (!this.audioCtx) this.audioCtx = new AudioCtx();
-    if (this.audioCtx.state === 'suspended') {
-      this.audioCtx.resume().catch(() => {});
-    }
-  }
-
-  playBeep(freq = 880, duration = 0.18, volume = 0.2) {
-    if (!this.isSoundEnabled() || !this.audioCtx) return;
-
-    try {
-      const osc = this.audioCtx.createOscillator();
-      const gain = this.audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(volume, this.audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, this.audioCtx.currentTime + duration);
-
-      osc.connect(gain);
-      gain.connect(this.audioCtx.destination);
-      osc.start();
-      osc.stop(this.audioCtx.currentTime + duration);
-    } catch {
-      // Браузер может блокировать автовоспроизведение — молча игнорируем.
-    }
   }
 
   // ---------- события ----------

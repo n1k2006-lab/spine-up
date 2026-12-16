@@ -193,6 +193,13 @@
               <option value="45">45 сек</option>
             </select>
           </label>
+          <label class="field">
+            <span>Порядок в авто-тренировке</span>
+            <select class="select-input" id="select-workout-order">
+              <option value="circuit" selected>По кругам (по 1 подходу каждого)</option>
+              <option value="sets">По упражнениям (все подходы подряд)</option>
+            </select>
+          </label>
         </div>
 
         <div class="card settings-group reminders-card">
@@ -243,7 +250,7 @@
             <button class="btn btn-secondary" id="export-btn" type="button">Скачать бэкап (JSON)</button>
             <label class="btn btn-secondary file-btn">
               Восстановить из JSON
-              <input type="file" id="import-input" accept="application/json" hidden />
+              <input type="file" id="import-input" accept=".json,application/json,text/plain" hidden />
             </label>
           </div>
         </div>
