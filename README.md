@@ -124,7 +124,9 @@ cd android && ./gradlew assembleDebug    # на Windows: gradlew.bat assembleDeb
 ### Сборка в GitHub Actions
 `.github/workflows/build-apk.yml` запускается на **push в `main`** и вручную через **workflow_dispatch**:
 
-Node 24 → JDK 21 (temurin) → Android SDK → Gradle (с кэшем `gradle/actions/setup-gradle`) → `npm ci` → `npm run build:web` → `npx cap add android` → `npx cap sync android` → генерация launcher-иконок → `./gradlew assembleDebug` → `SpineUp-latest.apk`.
+Node 24 → JDK 21 (temurin) → постоянный debug-keystore → Android SDK → Gradle (с кэшем `gradle/actions/setup-gradle`) → `npm ci` → проверки (`node --check js/*.js`, `npm test`) → `npm run build:web` → `npx cap add android` → `npx cap sync android` → `Set versionCode` → генерация launcher-иконок → `./gradlew assembleDebug` → `SpineUp-latest.apk`.
+
+Workflow сам сохраняет постоянный `.github/debug.keystore` (генерирует через `keytool` при первом запуске и коммитит в ветку) и инкрементит `versionCode` из `github.run_number`, поэтому новые APK ставятся поверх старых без удаления приложения и потери данных.
 
 Результат:
 - артефакт **SpineUp-debug-apk** (30 дней);

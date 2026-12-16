@@ -12,3 +12,7 @@ android/
 .DS_Store
 Thumbs.db
 .idea/
+
+# Постоянный debug-ключ для CI-подписи APK: его генерирует и коммитит workflow,
+# пароль стандартный (android/android), поэтому файл должен попадать в репозиторий.
+!.github/debug.keystore
